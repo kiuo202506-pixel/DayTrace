@@ -824,25 +824,27 @@ def run_llm_asr_rescoring(
             return {}, {}
         has_low_spk = any(b.get("low_spk") for b in batch)
         spk_rule = (
-            f"\n4. **低置信度短句说话人称谓核验**：仅针对标记了 `\"low_spk_conf\": true` 的句子，若句中出现明确的亲属称呼、直呼晚辈全名管教或问答接话角色矛盾（例如喊「妈」必为子女而非母亲；严厉点名弟弟写作业必为母亲），可在该条返回中附带 `\"speaker_fix\": \"已知声纹人物名\"`（仅限 {', '.join(spk_by_name.keys())}）；若无把握严禁乱改说话人。"
+            f"\n4. **低置信度短句说话人称谓核验**：仅针对标记了 `\"low_spk_conf\": true` 的句子，若句中出现明确的称呼或问答接话角色矛盾，可在该条返回中附带 `\"speaker_fix\": \"已知声纹人物名\"`（仅限 {', '.join(spk_by_name.keys())}）；若无把握严禁乱改说话人。"
             if has_low_spk
             else ""
         )
         prev_str = "\n".join(f"(上文参考) {p}" for p in prev_ctx) if prev_ctx else ""
         next_str = "\n".join(f"(下文参考) {n}" for n in next_ctx) if next_ctx else ""
+        prev_block = f"{prev_str}\n" if prev_str else ""
+        next_block = f"\n{next_str}" if next_str else ""
         prompt = (
             "你正在执行远场/模糊课堂或会议录音的「第二遍声学同音字与专业术语精修（ASR 2nd-Pass Rescoring）」。\n"
             f"【本场背景与术语库】\n{context_header}\n\n"
             "【严格精修准则】\n"
-            "1. **结合前后句推导链还原近音误听（支持中文同音词 & 法国外教口音英语/法语力学词汇）**：\n"
+            "1. **结合前后句推导链还原近音误听（支持中文同音词 & 外教口音英语/法语专业词汇）**：\n"
             "   - 中文语句：大胆纠正远场声韵母近音误识（如「旁边的话」->「行变换」，「乘了若干个数的时候」->「乘了若干个初等矩阵」）。\n"
-            "   - 英文/法文外教语句（如法国教授讲授 Basic Theory for Mechanics）：**必须保持原句语种不变（严禁将英文/法文句子翻译成中文！）**，重点修复法式口音导致的英语/法语近音错词与语法碎裂（例如 `A view and idea` -> `Have you an idea`；误听成日常词的 `composante dans le décor` 结合力学上下文还原为 `component of a vector` 或 `composante d'un vecteur`；修正 `fluid-structure interaction`、`reference frame`、`orthonormal basis`、`dot product`、`cross product`、`moment of a force`、`rigid body`、`equilibrium`、`torseur` 等专业词拼写）。\n"
+            "   - 英文/法文外教语句：**必须保持原句语种不变（严禁将英文/法文句子翻译成中文！）**，重点修复口音导致的英语/法语近音错词与语法碎裂（例如 `A view and idea` -> `Have you an idea`；误听成日常词的 `composante dans le décor` 结合力学上下文还原为 `component of a vector` 或 `composante d'un vecteur`；修正 `reference frame`、`orthonormal basis`、`dot product`、`cross product`、`moment of a force`、`rigid body`、`equilibrium`、`torseur` 等专业词拼写）。\n"
             "2. **严禁合并、删除、翻译或总结句子**！每条 `id` 仍对应原时段的那一句话，保留说话人真实的口语互动词，并清理重复标点。\n"
             f"3. 仅返回需要修正文字或说话人的条目；本身准确无误的句子无需返回。{spk_rule}\n"
             '严格输出 JSON：{"fixes": [{"id": 123, "text": "修正后的完整单句"}]}\n\n'
-            f"{f'{prev_str}\n' if prev_str else ''}"
+            f"{prev_block}"
             f"【待精修语句 JSON】\n{json.dumps(req_rows, ensure_ascii=False)}"
-            f"{f'\n{next_str}' if next_str else ''}"
+            f"{next_block}"
         )
         try:
             res = _call_llm_json(prompt, llm_cfg, timeout_s=65.0)
