@@ -180,11 +180,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
   useEffect(() => {
     if (open) {
-      setAnalysisTrack(defaultTrack);
+      const initTrack: AnalysisTrack =
+        defaultSubject && defaultTrack === 'study' ? 'both' : defaultTrack;
+      setAnalysisTrack(initTrack);
       setSubjectName(defaultSubject);
       setSubjectTemplate(defaultTemplate);
       setRoutedPreview([]);
-      if (defaultTrack === 'study') {
+      if (initTrack === 'study' || initTrack === 'both' || Boolean(defaultSubject)) {
         setMode('classroom');
       }
     } else {
@@ -193,7 +195,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       if (timerRef.current) window.clearInterval(timerRef.current);
       setRecording(false);
     }
-  }, [open, defaultTrack]);
+  }, [open, defaultTrack, defaultSubject, defaultTemplate]);
 
   const toggleLiveRecord = async () => {
     if (recording && recRef.current) {
@@ -414,19 +416,19 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {[
               {
+                id: 'both' as AnalysisTrack,
+                title: '纪要 + 讲义（课程默认）',
+                desc: '同时产出结构化课堂纪要、待办与学科考点公式讲义（默认交外部 Agent 精修）',
+              },
+              {
                 id: 'general' as AnalysisTrack,
                 title: '仅通用纪要',
-                desc: '日常对话、业务访谈、会议待办（进入通用单日看板）',
+                desc: '日常对话、业务访谈、团队沟通与行动待办（进入单日复盘）',
               },
               {
                 id: 'study' as AnalysisTrack,
-                title: '仅专门学习纪要',
-                desc: '单录课程时选用：提炼考点/公式/例题（独立进学习模块）',
-              },
-              {
-                id: 'both' as AnalysisTrack,
-                title: '两者都做（双轨）',
-                desc: '全天挂麦既上课又有日常沟通，两边同时生成归档',
+                title: '仅学科讲义',
+                desc: '只保留考点/公式/词汇讲义（不生成通用纪要）',
               },
             ].map((opt) => {
               const active = analysisTrack === opt.id;
@@ -436,7 +438,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   type="button"
                   onClick={() => {
                     setAnalysisTrack(opt.id);
-                    if (opt.id === 'study') setMode('classroom');
+                    if (opt.id === 'study' || opt.id === 'both') setMode('classroom');
                     else if (opt.id === 'general' && mode === 'classroom') setMode('standard');
                   }}
                   className={`text-left rounded-2xl border p-3 transition-all cursor-pointer ${

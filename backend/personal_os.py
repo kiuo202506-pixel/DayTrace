@@ -508,7 +508,7 @@ def append_decision_md_minimal(
 
 def append_flow_log_minimal(
     db: Database,
-    undo_mgr: UndoManager,
+    undo_mgr: Optional[UndoManager],
     ctx_cfg: Optional[Dict[str, Any]],
     entry_text: str,
 ) -> Optional[str]:
@@ -517,7 +517,11 @@ def append_flow_log_minimal(
     f_path = paths["focus_md"]
     if not f_path.is_file():
         return None
-    undo_token = undo_mgr.snapshot_file_patch(f_path, f"已归档进展至 {f_path.name} 流水")
+    undo_token = (
+        undo_mgr.snapshot_file_patch(f_path, f"已归档进展至 {f_path.name} 流水")
+        if undo_mgr is not None
+        else None
+    )
     raw = f_path.read_text(encoding="utf-8")
     eol = "\r\n" if "\r\n" in raw else "\n"
     lines = raw.splitlines()
@@ -796,6 +800,7 @@ def build_today_hub_payload(
     decisions_data = get_incremental_index(db, "decisions_md", paths["decisions_md"], _parse_decisions_md)
     projects_data = get_incremental_index(db, "projects_md", paths["projects_md"], _parse_projects_md)
     inbox_items = db.list_inbox_items()
+    archived_inbox_items = db.list_archived_inbox_items()
 
     with db.connect() as conn:
         subj_counts = {
@@ -816,7 +821,7 @@ def build_today_hub_payload(
         voice_cards = [
             {**dict(r), "source_kind": "voice"}
             for r in conn.execute(
-                "SELECT c.id, c.session_id, c.category, c.title, c.body, c.wall_time, s.record_date, s.title AS session_title "
+                "SELECT c.id, c.session_id, c.category, c.title, c.body, c.evidence_quote, c.wall_time, s.record_date, s.title AS session_title "
                 "FROM insight_cards c JOIN sessions s ON s.id = c.session_id "
                 "WHERE c.category IN ('agent_task', 'todo', 'idea') AND c.exported = 0 "
                 "AND COALESCE(s.analysis_track, 'general') != 'study' "
@@ -848,6 +853,7 @@ def build_today_hub_payload(
         "active_decisions": decisions_data.get("active_decisions") or [],
         "projects": projects_data.get("projects") or [],
         "inbox_items": inbox_items,
+        "archived_inbox_items": archived_inbox_items,
         "voice_captured_cards": class_notices + voice_cards,
         "indexed_files": indexed_files,
     }
@@ -891,13 +897,13 @@ def preview_and_route_audio_files(
         if hit_cls and hit_cls.get("is_core_course", True):
             routed.append({
                 **meta,
-                "recommended_track": "study",
+                "recommended_track": "both",
                 "recommended_mode": "classroom",
                 "subject_name": hit_cls["subject_name"],
                 "subject_template": hit_cls["recommended_template"],
                 "matched_course": f"{hit_cls['raw_name']} ({hit_cls['teacher']}) @{hit_cls['room']}",
                 "suggested_title": f"{hit_cls['subject_name']} 课堂实录 ({meta['record_date']})",
-                "route_reason": f"命中第 {day_sched['week_no']} 周专业课：{hit_cls['start_hm']}–{hit_cls['end_hm']} {hit_cls['subject_name']}",
+                "route_reason": f"命中第 {day_sched['week_no']} 周专业课：{hit_cls['start_hm']}–{hit_cls['end_hm']} {hit_cls['subject_name']}（默认纪要+讲义双产出）",
             })
         else:
             non_core_hint = (

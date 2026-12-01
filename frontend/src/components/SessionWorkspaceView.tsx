@@ -49,7 +49,7 @@ import { ModalShell } from './StudioModals';
 import { WaveformScrubber } from './WaveformScrubber';
 import { UtteranceStream } from './UtteranceStream';
 import { InsightsPanel } from './InsightsPanel';
-import { StudyNotesPanel } from './StudyNotesPanel';
+import { InlineMathText, StudyNotesPanel } from './StudyNotesPanel';
 
 interface ParagraphBlock {
   id: string;
@@ -255,7 +255,11 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
 
   const agentRefinePrompt = useMemo(() => {
     const isStudy =
-      digestTrackView === 'study' || session.analysis_track === 'study' || session.analysis_track === 'both';
+      Boolean(session.subject_name) ||
+      session.mode === 'classroom' ||
+      digestTrackView === 'study' ||
+      session.analysis_track === 'study' ||
+      session.analysis_track === 'both';
     const sibs: any[] = agentDiag?.sibling_sessions || [];
     const resFiles: any[] = agentDiag?.subject_resources?.indexed_files || [];
     const sibLine =
@@ -266,15 +270,17 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
       resFiles.length > 0
         ? `\n3. 结合本科目已绑定的 ${resFiles.length} 份外部教材与笔记资料（${resFiles.map((f) => f.name).join('、')}）进行多维印证，在 \`source_ref\` 中标明具体章节页码；`
         : '\n3. 对照前后讲次保持符号体系一致，对杂音遮盖片段填入 `uncertain_ranges` 诚实标注；';
-    const writeAction = isStudy ? 'writeback_study' : 'writeback_general';
+    const writeStep = isStudy
+      ? `\n4. 双产出同步写回（默认同时生成纪要与讲义，不要只写讲义）：先调用 \`daytrace(action="writeback_study", session_id="${session.id}", payload=...)\` 写回学科讲义，再调用 \`daytrace(action="writeback_general", session_id="${session.id}", payload={..., "target_track": "both"})\` 写回结构化课堂纪要（纪要正文与要点中的数学符号同样用 \`$...$\` 包裹）。`
+      : `\n4. 按规范 Schema 调用 \`daytrace(action="writeback_general", session_id="${session.id}", payload=...)\` 写回结构化纪要与待办卡片。`;
     return (
       `请使用 daytrace 工具接管精修我这场录音（批次 ID：\`${session.id}\`，日期：${session.record_date}，标题：《${session.title}》）：\n` +
       `1. 先调用 \`daytrace(action="refine_context", session_id="${session.id}")\` 读取完整转写段落、声学诊断、关联教材资料与前序课程脉络；` +
       sibLine +
       resLine +
-      `\n4. 按规范 Schema 调用 \`daytrace(action="${writeAction}", session_id="${session.id}", payload=...)\` 写回精修版本。`
+      writeStep
     );
-  }, [agentDiag, digestTrackView, session.analysis_track, session.id, session.record_date, session.title]);
+  }, [agentDiag, digestTrackView, session.analysis_track, session.id, session.mode, session.record_date, session.subject_name, session.title]);
 
   const startSplitDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -682,6 +688,9 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
   }, [session.asr_engine]);
 
   const progressPct = Math.min(100, Math.max(0, (currentTimeMs / Math.max(durationMs, 1)) * 100));
+  const inStudyContext =
+    (preferredDigestMode === 'study' && Boolean(session.subject_name || session.analysis_track !== 'general')) ||
+    session.analysis_track === 'study';
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
@@ -701,7 +710,7 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
             type="button"
             onClick={onOpenDayHub}
             title={
-              session.analysis_track === 'study'
+              inStudyContext
                 ? `返回《${session.subject_name || '本科目'}》`
                 : '返回当日复盘'
             }
@@ -716,11 +725,11 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
             className="ml-1 min-w-0 flex items-center gap-1.5 truncate cursor-pointer group"
           >
             <span className="text-[var(--ink-tertiary)] group-hover:text-[var(--ink-primary)] transition-colors">
-              {session.analysis_track === 'study' ? '学习' : '复盘'}
+              {inStudyContext ? '学习' : '复盘'}
             </span>
             <span className="text-[var(--ink-4)]">/</span>
             <span className="font-medium text-[var(--ink-primary)] truncate">
-              {session.analysis_track === 'study' ? session.subject_name || '未分类课程' : session.record_date}
+              {inStudyContext ? session.subject_name || '未分类课程' : session.record_date}
             </span>
           </button>
         </div>
@@ -1005,7 +1014,7 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
                         },
                       };
                       const tabs = [
-                        ...(session.analysis_track === 'study' ? [studyTab, generalTab] : [generalTab, studyTab]),
+                        ...(inStudyContext ? [studyTab, generalTab] : [generalTab, studyTab]),
                         {
                           key: 'speakers',
                           label: `发言人 ${sessionSpeakers.length}`,
@@ -1087,157 +1096,278 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
                       onToast={(m) => onToast?.(m)}
                     />
                   ) : session.analysis_track === 'study' && !notes.overview ? (
-                    <div className="space-y-3">
-                      <div className="dt-section-title">这段录音只生成了讲义</div>
-                      <p className="text-[14px] leading-[22px] text-[var(--ink-secondary)]">
-                        导入时你选择了「仅专门学习纪要」，因此未混入通用单日社交复盘。若本段录音同时包含日常沟通或待办，点击下方可一键补生成通用纪要并升级为双轨模式。
+                    <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-5 space-y-3.5">
+                      <div className="dt-section-title">本讲尚未写入课堂纪要</div>
+                      <p className="text-[14px] leading-[23px] text-[var(--ink-secondary)]">
+                        本场录音早期按「仅讲义」导入。默认由外部高阶 Agent（如 Antigravity）结合课程资料与跨日上下文为你补齐结构化课堂纪要并自动升级为「纪要 + 讲义」双产出。
                       </p>
-                      <button
-                        type="button"
-                        disabled={reanalyzing}
-                        onClick={() => onBackfillGeneral?.()}
-                        className="btn-secondary"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${reanalyzing ? 'animate-spin' : ''}`} />
-                        <span>{reanalyzing ? '正在提炼通用纪要…' : '补生成通用纪要（纳入单日总看板）'}</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      {/* Card 1: 核心纪要 (Overview + Hierarchical Bullet Tree) */}
-                  <section>
-                    <div className="flex items-baseline justify-between mb-3">
-                      <h3 className="dt-section-title">核心纪要</h3>
-                      {outlineSections.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => setOutlineExpanded((p) => !p)}
-                          className="btn-ghost !h-7 -mr-2 !text-[12px] !text-[var(--ink-tertiary)]"
+                          onClick={openAgentRefineModal}
+                          className="btn-primary !h-8 !px-3.5 !text-[12.5px]"
                         >
-                          <span>{outlineExpanded ? '收起大纲' : '展开大纲'}</span>
-                          <ChevronDown
-                            className={`w-3 h-3 transition-transform ${outlineExpanded ? 'rotate-180' : ''}`}
-                          />
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>交给外部 Agent 补齐本讲纪要</span>
                         </button>
-                      )}
+                      </div>
                     </div>
+                  ) : (
+                    <div className="space-y-8">
+                      {/* 纪要分区速跳胶囊栏 (Compact Single-Row Anchor Bar) */}
+                      {(outlineSections.length > 0 || noteTodos.length > 0 || chapters.length > 0) && (
+                        <nav
+                          aria-label="纪要目录速跳"
+                          className="sticky top-0 z-10 -mx-1 px-1 py-2 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--line)] flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+                        >
+                          {[
+                            { id: 'gn-overview', label: '核心导读', show: true },
+                            {
+                              id: 'gn-outline',
+                              label: `结构脉络 (${outlineSections.length})`,
+                              show: outlineSections.length > 0,
+                            },
+                            {
+                              id: 'gn-todos',
+                              label: `行动待办 (${noteTodos.length})`,
+                              show: noteTodos.length > 0,
+                            },
+                            {
+                              id: 'gn-chapters',
+                              label: `时间章节 (${chapters.length})`,
+                              show: chapters.length > 0,
+                            },
+                          ]
+                            .filter((x) => x.show)
+                            .map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() =>
+                                  document.getElementById(item.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                                }
+                                className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--surface-1)] hover:bg-[var(--accent-tint)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer"
+                              >
+                                {item.label}
+                              </button>
+                            ))}
+                        </nav>
+                      )}
 
-                    <p className="rounded-2xl bg-[var(--accent-tint)] px-5 py-4 text-[16px] leading-[28px] tracking-[0.01em] text-[var(--ink-primary)]">
-                      {notes.overview ||
-                        session.insights[0]?.body ||
-                        `本场共记录 ${session.segments.length} 句对话，有效时长 ${formatDurationClock(
-                          session.speech_duration_ms || durationMs
-                        )}。`}
-                    </p>
+                      {/* 1. 核心导读 + 关键结论 */}
+                      <section id="gn-overview" className="scroll-mt-14 space-y-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="dt-section-title">核心导读</h3>
+                          {notes.quality_audit?.refined_by && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-ink)]">
+                              <Sparkles className="w-3 h-3" />
+                              <span>Agent 精修纪要</span>
+                            </span>
+                          )}
+                        </div>
 
-                    {outlineSections.length > 0 && outlineExpanded && (
-                      <div className="mt-6 space-y-5">
-                        {outlineSections.map((sec, sIdx) => (
-                          <div key={sIdx}>
-                            <div className="text-[15px] leading-[22px] font-semibold text-[var(--ink-1)]">
-                              {sec.title}
+                        <div className="rounded-2xl border border-[var(--line)] bg-[var(--accent-tint)]/55 px-5 py-4 text-[15px] leading-[26px] text-[var(--ink-primary)]">
+                          <InlineMathText
+                            text={
+                              notes.overview ||
+                              session.insights[0]?.body ||
+                              `本场共记录 ${session.segments.length} 句对话，有效时长 ${formatDurationClock(
+                                session.speech_duration_ms || durationMs
+                              )}。`
+                            }
+                          />
+                        </div>
+
+                        {notes.key_takeaways && notes.key_takeaways.length > 0 && (
+                          <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-4 space-y-2">
+                            <div className="text-[12px] font-semibold uppercase tracking-wider text-[var(--ink-tertiary)]">
+                              关键结论速览
                             </div>
-                            <div className="mt-1.5 space-y-2">
-                              {(sec.items || []).map((it, iIdx) => (
-                                <div key={iIdx}>
-                                  {it.subtitle && (
-                                    <div className="text-[14px] leading-[22px] font-medium text-[var(--ink-1)]">
-                                      {it.subtitle}
-                                    </div>
-                                  )}
-                                  <ul className="space-y-0.5">
-                                    {(it.points || []).map((pt, pIdx) => (
-                                      <li
-                                        key={pIdx}
-                                        className="text-[14px] leading-[22px] text-[var(--ink-2)] grid grid-cols-[14px_minmax(0,1fr)]"
-                                      >
-                                        <span className="text-[var(--ink-4)]">·</span>
-                                        <span>{pt}</span>
-                                      </li>
+                            <ul className="space-y-2">
+                              {notes.key_takeaways.map((kt, kIdx) => (
+                                <li
+                                  key={kIdx}
+                                  className="grid grid-cols-[22px_minmax(0,1fr)] items-baseline text-[13.5px] leading-[22px] text-[var(--ink-primary)]"
+                                >
+                                  <span className="font-mono-tabular text-[11.5px] font-semibold text-[var(--accent-ink)]">
+                                    {String(kIdx + 1).padStart(2, '0')}
+                                  </span>
+                                  <span>
+                                    <InlineMathText text={kt} />
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </section>
+
+                      {/* 2. 结构化脉络卡片组 (Numbered Editorial Cards) */}
+                      {outlineSections.length > 0 && (
+                        <section id="gn-outline" className="scroll-mt-14 space-y-3.5">
+                          <div className="flex items-center justify-between">
+                            <h3 className="dt-section-title flex items-center">
+                              要点脉络
+                              <span className="dt-count">{outlineSections.length}</span>
+                            </h3>
+                            <button
+                              type="button"
+                              onClick={() => setOutlineExpanded((p) => !p)}
+                              className="btn-ghost !h-7 -mr-2 !text-[12px] !text-[var(--ink-tertiary)]"
+                            >
+                              <span>{outlineExpanded ? '收起详情' : '展开详情'}</span>
+                              <ChevronDown
+                                className={`w-3 h-3 transition-transform ${outlineExpanded ? 'rotate-180' : ''}`}
+                              />
+                            </button>
+                          </div>
+
+                          {outlineExpanded && (
+                            <div className="space-y-3.5">
+                              {outlineSections.map((sec, sIdx) => (
+                                <article
+                                  key={sIdx}
+                                  className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-4 sm:p-5 space-y-3.5"
+                                >
+                                  <header className="flex items-baseline gap-2.5 border-b border-[var(--line)] pb-2.5">
+                                    <span className="inline-flex items-center justify-center rounded-md bg-[var(--accent-tint)] px-1.5 py-0.5 font-mono-tabular text-[11.5px] font-semibold text-[var(--accent-ink)] shrink-0">
+                                      {String(sIdx + 1).padStart(2, '0')}
+                                    </span>
+                                    <h4 className="text-[15.5px] leading-[23px] font-semibold text-[var(--ink-primary)]">
+                                      <InlineMathText text={sec.title} />
+                                    </h4>
+                                  </header>
+
+                                  <div className="space-y-3.5">
+                                    {(sec.items || []).map((it, iIdx) => (
+                                      <div key={iIdx} className="space-y-1.5">
+                                        {it.subtitle && (
+                                          <div className="flex items-center gap-2 text-[13.5px] leading-[21px] font-semibold text-[var(--ink-primary)]">
+                                            <span className="w-1 h-3.5 rounded-full bg-[var(--accent)] shrink-0" />
+                                            <span>
+                                              <InlineMathText text={it.subtitle} />
+                                            </span>
+                                          </div>
+                                        )}
+                                        <ul className="space-y-1.5 pl-3">
+                                          {(it.points || []).map((pt, pIdx) => (
+                                            <li
+                                              key={pIdx}
+                                              className="text-[14px] leading-[23px] text-[var(--ink-secondary)] grid grid-cols-[14px_minmax(0,1fr)]"
+                                            >
+                                              <span className="text-[var(--ink-tertiary)] select-none">•</span>
+                                              <span>
+                                                <InlineMathText text={pt} />
+                                              </span>
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      </div>
                                     ))}
-                                  </ul>
-                                </div>
+                                  </div>
+                                </article>
                               ))}
                             </div>
+                          )}
+                        </section>
+                      )}
+
+                      {/* 3. 本场待办与提醒 */}
+                      <section id="gn-todos" className="scroll-mt-14 space-y-2.5">
+                        <h3 className="dt-section-title flex items-baseline">
+                          本场待办与提醒
+                          {noteTodos.length > 0 && <span className="dt-count">{noteTodos.length}</span>}
+                        </h3>
+                        {noteTodos.length === 0 ? (
+                          <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-1)] px-4 py-3 text-[13px] text-[var(--ink-tertiary)]">
+                            本场录音无额外行动待办。
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-
-                  <section>
-                    <h3 className="dt-section-title flex items-baseline mb-2">
-                      待办
-                      {noteTodos.length > 0 && <span className="dt-count">{noteTodos.length}</span>}
-                    </h3>
-                    {noteTodos.length === 0 ? (
-                      <div className="text-[13px] text-[var(--ink-3)]">这段录音里没有待办</div>
-                    ) : (
-                      <div className="dt-group">
-                        {noteTodos.map((td, idx) => (
-                          <div
-                            key={idx}
-                            className="dt-group-row py-3 grid grid-cols-[18px_minmax(0,1fr)_auto] gap-x-2 items-start"
-                          >
-                            <span className="mt-[5px] w-3 h-3 rounded-full border-[1.5px] border-[var(--line-strong)]" />
-                            <span className="text-[14px] leading-[22px] text-[var(--ink-1)]">{td.task}</span>
-                            {td.time_label ? (
-                              <span className="font-mono-tabular text-[12px] leading-[22px] text-[var(--ink-3)]">{td.time_label}</span>
-                            ) : (
-                              <span />
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-
-                  {/* Card 3: 章节纪要 (Clickable Timestamped Chapters) */}
-                  {chapters.length > 0 && (
-                    <section>
-                      <h3 className="dt-section-title flex items-baseline mb-2">
-                        章节
-                        <span className="dt-count">{chapters.length}</span>
-                      </h3>
-
-                      <div className="space-y-px">
-                        {chapters.map((ch, idx) => {
-                          const isCurrent = idx === activeChapterIdx;
-                          return (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => seekAndPlay(ch.start_ms, true, true)}
-                              className={`w-full text-left group grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 rounded-lg px-3 py-2 -mx-3 transition-colors cursor-pointer ${
-                                isCurrent
-                                  ? 'bg-[var(--accent-tint)]'
-                                  : 'hover:bg-[var(--surface-hover)]'
-                              }`}
-                            >
-                              <span
-                                className={`font-mono-tabular text-[12px] leading-[22px] ${
-                                  isCurrent ? 'text-[var(--accent-ink)]' : 'text-[var(--ink-3)]'
-                                }`}
-                              >
-                                {ch.time_label}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="text-[14px] leading-[22px] font-medium text-[var(--ink-1)]">
-                                  {ch.title}
+                        ) : (
+                          <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] divide-y divide-[var(--line)]">
+                            {noteTodos.map((td, idx) => {
+                              const parts = (td.time_label || '').split(':').map((n) => Number(n) || 0);
+                              const tdMs =
+                                parts.length === 3
+                                  ? (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000
+                                  : parts.length === 2
+                                  ? (parts[0] * 60 + parts[1]) * 1000
+                                  : 0;
+                              return (
+                                <div
+                                  key={idx}
+                                  className="px-4 py-3 grid grid-cols-[18px_minmax(0,1fr)_auto] gap-x-2.5 items-start"
+                                >
+                                  <span className="mt-[5px] w-3.5 h-3.5 rounded-full border-[1.5px] border-[var(--accent)]" />
+                                  <div className="text-[14px] leading-[22px] text-[var(--ink-primary)]">
+                                    <InlineMathText text={td.task} />
+                                    {td.owner && (
+                                      <span className="ml-2 text-[12px] text-[var(--ink-tertiary)]">({td.owner})</span>
+                                    )}
+                                  </div>
+                                  {td.time_label ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => seekAndPlay(tdMs, true, true)}
+                                      className="font-mono-tabular text-[12px] leading-[22px] text-[var(--accent-ink)] hover:underline cursor-pointer"
+                                    >
+                                      {td.time_label}
+                                    </button>
+                                  ) : (
+                                    <span />
+                                  )}
                                 </div>
-                                {ch.summary && (
-                                  <p className="text-[13px] leading-[21px] text-[var(--ink-3)] line-clamp-3">
-                                    {ch.summary}
-                                  </p>
-                                )}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  )}
-                    </>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </section>
+
+                      {/* 4. 时间轴章节导航 */}
+                      {chapters.length > 0 && (
+                        <section id="gn-chapters" className="scroll-mt-14 space-y-2.5">
+                          <h3 className="dt-section-title flex items-baseline">
+                            分段章节时间轴
+                            <span className="dt-count">{chapters.length}</span>
+                          </h3>
+
+                          <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-2 space-y-0.5">
+                            {chapters.map((ch, idx) => {
+                              const isCurrent = idx === activeChapterIdx;
+                              return (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  onClick={() => seekAndPlay(ch.start_ms, true, true)}
+                                  className={`w-full text-left group grid grid-cols-[68px_minmax(0,1fr)] gap-x-3 rounded-xl px-3 py-2.5 transition-colors cursor-pointer ${
+                                    isCurrent
+                                      ? 'bg-[var(--accent-tint)]'
+                                      : 'hover:bg-[var(--surface-hover)]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`font-mono-tabular text-[12px] leading-[22px] font-medium ${
+                                      isCurrent ? 'text-[var(--accent-ink)]' : 'text-[var(--ink-tertiary)]'
+                                    }`}
+                                  >
+                                    {ch.time_label}
+                                  </span>
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="text-[14px] leading-[22px] font-semibold text-[var(--ink-primary)]">
+                                      <InlineMathText text={ch.title} />
+                                    </div>
+                                    {ch.summary && (
+                                      <p className="text-[13px] leading-[21px] text-[var(--ink-secondary)]">
+                                        <InlineMathText text={ch.summary} />
+                                      </p>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      )}
+                    </div>
                   )}
                 </>
               )}
@@ -1879,7 +2009,7 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
 
               {activeChapterIdx >= 0 && chapters[activeChapterIdx] && (
                 <span className="hidden lg:inline-block min-w-0 truncate max-w-[240px] text-[12px] text-[var(--ink-tertiary)]">
-                  {chapters[activeChapterIdx].title}
+                  <InlineMathText text={chapters[activeChapterIdx].title} />
                 </span>
               )}
 

@@ -72,7 +72,8 @@ def load_config() -> Dict[str, Any]:
         local_cfg = json.loads(local_path.read_text(encoding="utf-8"))
         cfg = _deep_merge(cfg, local_cfg)
 
-    data_dir = Path(cfg.get("data_dir") or "./data")
+    env_data_dir = os.environ.get("DAYTRACE_DATA_DIR", "").strip()
+    data_dir = Path(env_data_dir or cfg.get("data_dir") or "./data")
     if not data_dir.is_absolute():
         data_dir = (PROJECT_ROOT / data_dir).resolve()
     cfg["data_dir"] = str(data_dir)

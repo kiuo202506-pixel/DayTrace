@@ -188,6 +188,11 @@ CREATE TABLE IF NOT EXISTS personal_inbox (
     priority TEXT NOT NULL DEFAULT 'normal',
     source_session_id TEXT NOT NULL DEFAULT '',
     source_seg_id INTEGER NOT NULL DEFAULT 0,
+    source_start_ms INTEGER NOT NULL DEFAULT 0,
+    source_time_label TEXT NOT NULL DEFAULT '',
+    source_quote TEXT NOT NULL DEFAULT '',
+    source_title TEXT NOT NULL DEFAULT '',
+    archived_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -413,6 +418,18 @@ class Database:
             neg_cols = {r["name"] for r in conn.execute("PRAGMA table_info(negative_samples)").fetchall()}
             if "sv_model" not in neg_cols:
                 conn.execute("ALTER TABLE negative_samples ADD COLUMN sv_model TEXT NOT NULL DEFAULT 'campplus'")
+
+            inb_cols = {r["name"] for r in conn.execute("PRAGMA table_info(personal_inbox)").fetchall()}
+            if "source_start_ms" not in inb_cols:
+                conn.execute("ALTER TABLE personal_inbox ADD COLUMN source_start_ms INTEGER NOT NULL DEFAULT 0")
+            if "source_time_label" not in inb_cols:
+                conn.execute("ALTER TABLE personal_inbox ADD COLUMN source_time_label TEXT NOT NULL DEFAULT ''")
+            if "source_quote" not in inb_cols:
+                conn.execute("ALTER TABLE personal_inbox ADD COLUMN source_quote TEXT NOT NULL DEFAULT ''")
+            if "source_title" not in inb_cols:
+                conn.execute("ALTER TABLE personal_inbox ADD COLUMN source_title TEXT NOT NULL DEFAULT ''")
+            if "archived_at" not in inb_cols:
+                conn.execute("ALTER TABLE personal_inbox ADD COLUMN archived_at TEXT NOT NULL DEFAULT ''")
 
             cnt = conn.execute("SELECT COUNT(*) FROM voice_triggers").fetchone()[0]
             if cnt == 0:
@@ -837,6 +854,93 @@ class Database:
         return self.list_vocab_items()
 
     # ---------- Personal SaaS: Inbox, Flexible Blocks, Session Media & Cram Sheets ----------
+    @staticmethod
+    def _fmt_ms_hms(ms: int) -> str:
+        sec = max(0, int(round(ms / 1000.0)))
+        h, rem = divmod(sec, 3600)
+        m, s = divmod(rem, 60)
+        return f"{h:02d}:{m:02d}:{s:02d}"
+
+    def _enrich_inbox_rows(self, conn: sqlite3.Connection, rows: List[sqlite3.Row]) -> List[Dict[str, Any]]:
+        if not rows:
+            return []
+        items = [dict(r) for r in rows]
+        sids = sorted({str(it.get("source_session_id") or "").strip() for it in items if (it.get("source_session_id") or "").strip()})
+        sess_map: Dict[str, Dict[str, Any]] = {}
+        segs_by_sid: Dict[str, List[Dict[str, Any]]] = {}
+        if sids:
+            ph = ",".join("?" for _ in sids)
+            for sr in conn.execute(
+                f"SELECT id, title, record_date, subject_name, analysis_track FROM sessions WHERE id IN ({ph})",
+                sids,
+            ).fetchall():
+                sess_map[sr["id"]] = dict(sr)
+            for gr in conn.execute(
+                f"SELECT id, session_id, seq_idx, start_ms, end_ms, wall_start, speaker_name, text, clip_rel_path "
+                f"FROM segments WHERE session_id IN ({ph}) ORDER BY session_id ASC, start_ms ASC, seq_idx ASC",
+                sids,
+            ).fetchall():
+                segs_by_sid.setdefault(gr["session_id"], []).append(dict(gr))
+
+        for it in items:
+            sid = str(it.get("source_session_id") or "").strip()
+            s_info = sess_map.get(sid) or {}
+            it["source_title"] = (it.get("source_title") or "").strip() or (s_info.get("title") or "")
+            it["source_subject"] = s_info.get("subject_name") or ""
+            it["source_date"] = s_info.get("record_date") or ""
+            it["source_track"] = s_info.get("analysis_track") or "general"
+
+            seg_list = segs_by_sid.get(sid) or []
+            context_lines: List[Dict[str, Any]] = []
+            anchor_idx = -1
+            target_seg_id = int(it.get("source_seg_id") or 0)
+            target_ms = int(it.get("source_start_ms") or 0)
+
+            if seg_list:
+                if target_seg_id > 0:
+                    for idx_g, g in enumerate(seg_list):
+                        if int(g["id"]) == target_seg_id:
+                            anchor_idx = idx_g
+                            break
+                if anchor_idx < 0 and target_ms > 0:
+                    best_idx = min(range(len(seg_list)), key=lambda k: abs(int(seg_list[k]["start_ms"]) - target_ms))
+                    if abs(int(seg_list[best_idx]["start_ms"]) - target_ms) <= 45000:
+                        anchor_idx = best_idx
+                if anchor_idx < 0 and (it.get("source_time_label") or "").strip():
+                    tl_str = str(it.get("source_time_label") or "").strip()
+                    for idx_g, g in enumerate(seg_list):
+                        if g.get("wall_start") == tl_str or self._fmt_ms_hms(int(g["start_ms"])) == tl_str:
+                            anchor_idx = idx_g
+                            break
+
+                if anchor_idx >= 0:
+                    anchor_seg = seg_list[anchor_idx]
+                    if not target_seg_id:
+                        it["source_seg_id"] = int(anchor_seg["id"])
+                    if not target_ms:
+                        it["source_start_ms"] = int(anchor_seg["start_ms"])
+                    if not (it.get("source_time_label") or "").strip():
+                        it["source_time_label"] = self._fmt_ms_hms(int(anchor_seg["start_ms"]))
+                    lo = max(0, anchor_idx - 1)
+                    hi = min(len(seg_list), anchor_idx + 3)
+                    for k in range(lo, hi):
+                        sg = seg_list[k]
+                        context_lines.append({
+                            "seg_id": int(sg["id"]),
+                            "speaker_name": sg.get("speaker_name") or "发言人",
+                            "time_label": self._fmt_ms_hms(int(sg["start_ms"])),
+                            "wall_start": sg.get("wall_start") or "",
+                            "start_ms": int(sg["start_ms"]),
+                            "clip_rel_path": sg.get("clip_rel_path") or "",
+                            "text": sg.get("text") or "",
+                            "is_anchor": k == anchor_idx,
+                        })
+                    if not (it.get("source_quote") or "").strip():
+                        it["source_quote"] = (anchor_seg.get("text") or "").strip()
+
+            it["source_context_lines"] = context_lines
+        return items
+
     def list_inbox_items(self, bucket: str = "", include_archived: bool = False) -> List[Dict[str, Any]]:
         with self.connect() as conn:
             sql = "SELECT * FROM personal_inbox WHERE 1=1"
@@ -846,8 +950,17 @@ class Database:
             if bucket.strip():
                 sql += " AND bucket = ?"
                 params.append(bucket.strip())
-            sql += " ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END ASC, id DESC"
-            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+            sql += " ORDER BY CASE WHEN status='pending' THEN 0 WHEN status='done' THEN 1 ELSE 2 END ASC, id DESC"
+            rows = conn.execute(sql, params).fetchall()
+            return self._enrich_inbox_rows(conn, rows)
+
+    def list_archived_inbox_items(self, limit: int = 120) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM personal_inbox WHERE status = 'archived' ORDER BY updated_at DESC, id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+            return self._enrich_inbox_rows(conn, rows)
 
     def add_inbox_item(
         self,
@@ -857,6 +970,10 @@ class Database:
         priority: str = "normal",
         source_session_id: str = "",
         source_seg_id: int = 0,
+        source_start_ms: int = 0,
+        source_time_label: str = "",
+        source_quote: str = "",
+        source_title: str = "",
     ) -> List[Dict[str, Any]]:
         clean_t = title.strip()
         if not clean_t:
@@ -864,9 +981,24 @@ class Database:
         ts = now_iso()
         with self.connect() as conn:
             conn.execute(
-                "INSERT INTO personal_inbox (bucket, title, note, status, priority, source_session_id, source_seg_id, created_at, updated_at) "
-                "VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
-                (bucket.strip() or "personal_todo", clean_t, note.strip(), priority.strip() or "normal", source_session_id, int(source_seg_id), ts, ts),
+                "INSERT INTO personal_inbox ("
+                "bucket, title, note, status, priority, source_session_id, source_seg_id, "
+                "source_start_ms, source_time_label, source_quote, source_title, archived_at, created_at, updated_at"
+                ") VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
+                (
+                    bucket.strip() or "personal_todo",
+                    clean_t,
+                    note.strip(),
+                    priority.strip() or "normal",
+                    source_session_id.strip(),
+                    int(source_seg_id or 0),
+                    int(source_start_ms or 0),
+                    source_time_label.strip(),
+                    source_quote.strip(),
+                    source_title.strip(),
+                    ts,
+                    ts,
+                ),
             )
         return self.list_inbox_items()
 
@@ -877,18 +1009,40 @@ class Database:
         bucket: Optional[str] = None,
         title: Optional[str] = None,
         note: Optional[str] = None,
+        priority: Optional[str] = None,
+        source_session_id: Optional[str] = None,
+        source_seg_id: Optional[int] = None,
+        source_start_ms: Optional[int] = None,
+        source_time_label: Optional[str] = None,
+        source_quote: Optional[str] = None,
+        source_title: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         ts = now_iso()
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM personal_inbox WHERE id = ?", (item_id,)).fetchone()
             if row:
+                next_status = status.strip() if status is not None else row["status"]
+                if next_status == "archived":
+                    next_arch_at = row["archived_at"] or ts
+                else:
+                    next_arch_at = ""
                 conn.execute(
-                    "UPDATE personal_inbox SET status=?, bucket=?, title=?, note=?, updated_at=? WHERE id=?",
+                    "UPDATE personal_inbox SET status=?, bucket=?, title=?, note=?, priority=?, "
+                    "source_session_id=?, source_seg_id=?, source_start_ms=?, source_time_label=?, "
+                    "source_quote=?, source_title=?, archived_at=?, updated_at=? WHERE id=?",
                     (
-                        status.strip() if status is not None else row["status"],
+                        next_status,
                         bucket.strip() if bucket is not None else row["bucket"],
                         title.strip() if title is not None else row["title"],
                         note.strip() if note is not None else row["note"],
+                        priority.strip() if priority is not None else row["priority"],
+                        source_session_id.strip() if source_session_id is not None else row["source_session_id"],
+                        int(source_seg_id) if source_seg_id is not None else int(row["source_seg_id"] or 0),
+                        int(source_start_ms) if source_start_ms is not None else int(row["source_start_ms"] or 0),
+                        source_time_label.strip() if source_time_label is not None else row["source_time_label"],
+                        source_quote.strip() if source_quote is not None else row["source_quote"],
+                        source_title.strip() if source_title is not None else row["source_title"],
+                        next_arch_at,
                         ts,
                         item_id,
                     ),

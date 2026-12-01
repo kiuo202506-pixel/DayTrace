@@ -32,7 +32,7 @@ def run_smoke_tests() -> int:
 
     import gc
 
-    # 1. Fresh empty DB cold-start check
+    # 1. Fresh empty DB cold-start check + isolated app data_dir for TestClient
     with tempfile.TemporaryDirectory(prefix="dt_smoke_", ignore_cleanup_errors=True) as tmp_dir:
         fresh_db = Database(Path(tmp_dir) / "coldstart.db")
         assert len(fresh_db.list_triggers()) >= 8, "Default triggers not seeded on cold start"
@@ -40,7 +40,11 @@ def run_smoke_tests() -> int:
         assert fresh_db.list_sessions() == [], "Fresh DB should have 0 sessions"
         del fresh_db
         gc.collect()
-    print("[PASS] 1/5 Fresh empty SQLite cold-start initialization")
+    print("[PASS] 1/6 Fresh empty SQLite cold-start initialization")
+
+    app_tmp_dir = tempfile.TemporaryDirectory(prefix="dt_smoke_app_", ignore_cleanup_errors=True)
+    os.environ["DAYTRACE_DATA_DIR"] = app_tmp_dir.name
+    os.environ["DAYTRACE_INPROC_AGENT"] = "1"
 
     from backend.app import app
 
@@ -53,7 +57,7 @@ def run_smoke_tests() -> int:
     assert r_fav.status_code == 200 and "<svg" in r_fav.text
     r_mf = client.get("/manifest.webmanifest")
     assert r_mf.status_code == 200 and "DayTrace" in r_mf.text
-    print("[PASS] 2/5 Health, SVG favicon, and Web App Manifest")
+    print("[PASS] 2/6 Health, SVG favicon, and Web App Manifest")
 
     # 3. Demo Mode airgap (both `?demo=1` and `X-DayTrace-Demo: 1` header)
     r_boot = client.get("/api/bootstrap?demo=1")
@@ -86,7 +90,7 @@ def run_smoke_tests() -> int:
 
     r_write_block = client.post("/api/personal/inbox?demo=1", json={"title": "should block"})
     assert r_write_block.status_code == 403
-    print("[PASS] 3/5 Demo Mode read/write airgap and ZIP sanitization")
+    print("[PASS] 3/6 Demo Mode read/write airgap and ZIP sanitization")
 
     # 4. SSRF & stored key exfiltration block
     r_ssrf = client.post(
@@ -99,7 +103,7 @@ def run_smoke_tests() -> int:
         json={"base_url": "https://evil.example.com/v1", "model": "test", "api_key": ""},
     )
     assert r_key_steal.status_code == 400
-    print("[PASS] 4/5 LLM endpoint SSRF & cross-host key reuse protection")
+    print("[PASS] 4/6 LLM endpoint SSRF & cross-host key reuse protection")
 
     # 5. DNS-rebinding Host guard, Cross-Origin CSRF guard & Token Auth guard
     r_rebind = client.get("/api/bootstrap", headers={"Host": "evil-rebind.example.com:8320"})
@@ -124,9 +128,47 @@ def run_smoke_tests() -> int:
             os.environ.pop("DAYTRACE_API_TOKEN", None)
         else:
             os.environ["DAYTRACE_API_TOKEN"] = prev_tok
-    print("[PASS] 5/5 DNS-rebinding, Origin CSRF, and Bearer token guards")
+    print("[PASS] 5/6 DNS-rebinding, Origin CSRF, and Bearer token guards")
 
-    print("\nALL 5 DAYTRACE SMOKE CHECKS PASSED.")
+    # 6. Todo provenance persistence, archive-done visibility, and atomic Undo restore
+    r_create = client.post(
+        "/api/personal/inbox",
+        json={
+            "title": "核对周三随堂测验向量分量",
+            "note": "来自《高等工程力学》课堂通知",
+            "source_session_id": "sess_smoke_01",
+            "source_start_ms": 1520000,
+            "source_time_label": "00:25:20",
+            "source_quote": "Wednesday we start with an MCQ quiz on vector components.",
+            "source_title": "第2讲：正交规范基",
+        },
+    )
+    assert r_create.status_code == 200
+    created_item = r_create.json()["inbox_items"][0]
+    assert created_item["source_quote"] == "Wednesday we start with an MCQ quiz on vector components."
+    todo_id = created_item["id"]
+
+    r_done = client.patch(f"/api/personal/inbox/{todo_id}", json={"status": "done"})
+    assert r_done.status_code == 200
+
+    r_arch = client.post("/api/personal/inbox/archive-done", json={"write_flow_log": False})
+    assert r_arch.status_code == 200
+    arch_data = r_arch.json()
+    assert arch_data["archived_count"] == 1
+    assert arch_data.get("undo_token"), "archive-done must always return an atomic undo_token"
+    assert any(it["id"] == todo_id and it["status"] == "archived" for it in arch_data["archived_inbox_items"])
+
+    r_undo = client.post(f"/api/undo/{arch_data['undo_token']}")
+    assert r_undo.status_code == 200
+    restored_th = r_undo.json()["today_hub"]
+    assert any(it["id"] == todo_id and it["status"] == "done" for it in restored_th["inbox_items"])
+    assert not any(it["id"] == todo_id for it in (restored_th.get("archived_inbox_items") or []))
+    print("[PASS] 6/6 Todo verbatim provenance, archived history list, and atomic archive Undo")
+
+    del client
+    gc.collect()
+    app_tmp_dir.cleanup()
+    print("\nALL 6 DAYTRACE SMOKE CHECKS PASSED.")
     return 0
 
 

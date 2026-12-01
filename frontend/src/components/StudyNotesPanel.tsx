@@ -413,19 +413,48 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
         </section>
       )}
 
+      {/* 讲义目录速跳胶囊栏 (Compact Single-Row Sticky Jump Bar) */}
+      <nav
+        aria-label="讲义分区速跳"
+        className="sticky top-0 z-10 -mx-1 px-1 py-2 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--line)] flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+      >
+        {[
+          { id: 'sn-takeaway', label: isLanguageTpl ? '本节主线' : '核心主线', show: Boolean(studyNotes?.one_line_takeaway) },
+          { id: 'sn-board', label: `板书 (${sessionMedia.length})`, show: sessionMedia.length > 0 },
+          { id: 'sn-assign', label: `考核通知 (${assignments.length})`, show: assignments.length > 0 },
+          { id: 'sn-signals', label: `${signalHeaderLabel} (${signals.length})`, show: signals.length > 0 },
+          { id: 'sn-passages', label: `${isLanguageTpl ? '精听语篇' : '理论模块'} (${passages.length})`, show: passages.length > 0 },
+          { id: 'sn-formulas', label: `核心公式 (${formulas.length})`, show: formulas.length > 0 },
+          { id: 'sn-examples', label: `${isEngTpl ? '实操流程' : '例题精解'} (${examples.length})`, show: examples.length > 0 },
+          { id: 'sn-glossary', label: `词汇短语 (${glossary.length})`, show: glossary.length > 0 },
+          { id: 'sn-chapters', label: `课堂脉络 (${chapters.length})`, show: chapters.length > 0 },
+        ]
+          .filter((x) => x.show)
+          .map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => document.getElementById(item.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--surface-1)] hover:bg-[var(--accent-tint)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer"
+            >
+              {item.label}
+            </button>
+          ))}
+      </nav>
+
       {/* 一句话：引文高亮条 */}
       {studyNotes?.one_line_takeaway && (
-        <section>
+        <section id="sn-takeaway" className="scroll-mt-14">
           <SectionTitle title={isLanguageTpl ? '本节主线' : '一句话核心'} />
-          <p className="dt-quote text-[16px] leading-[28px] tracking-[0.01em] text-[var(--ink-primary)]">
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--accent-tint)]/55 px-5 py-4 text-[15.5px] leading-[27px] tracking-[0.01em] text-[var(--ink-primary)]">
             <InlineMathText text={studyNotes.one_line_takeaway} />
-          </p>
+          </div>
         </section>
       )}
 
       {/* 板书 */}
       {sessionMedia.length > 0 && (
-        <section>
+        <section id="sn-board" className="scroll-mt-14">
           <SectionTitle title="板书" count={sessionMedia.length} />
           <div className="grid grid-cols-2 gap-x-4 gap-y-4">
             {sessionMedia.map((m) => (
@@ -495,15 +524,17 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
 
       {/* 作业与考核 */}
       {assignments.length > 0 && (
-        <section>
+        <section id="sn-assign" className="scroll-mt-14">
           <SectionTitle title="作业与考核" count={assignments.length} />
-          <div className="dt-group">
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] divide-y divide-[var(--line)]">
             {assignments.map((a, idx) => (
               <div
                 key={idx}
-                className="dt-group-row grid grid-cols-[88px_minmax(0,1fr)_auto] gap-x-3 py-3"
+                className="px-4 py-3.5 grid grid-cols-[92px_minmax(0,1fr)_auto] gap-x-3 items-start"
               >
-                <span className="text-[12px] leading-[22px] font-mono-tabular text-[var(--warn)]">{a.deadline || '—'}</span>
+                <span className="inline-flex items-center rounded-md bg-[var(--warn-tint)] px-2 py-0.5 text-[11.5px] leading-[18px] font-medium text-[var(--warn)] w-fit">
+                  {a.deadline || '课堂要求'}
+                </span>
                 <span className="text-[14px] leading-[22px] text-[var(--ink-primary)]">
                   <InlineMathText text={a.task} />
                 </span>
@@ -518,13 +549,13 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
 
       {/* 必考与防坑 */}
       {signals.length > 0 && (
-        <section>
+        <section id="sn-signals" className="scroll-mt-14">
           <SectionTitle title={signalHeaderLabel} count={signals.length} />
-          <div className="dt-group">
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] divide-y divide-[var(--line)]">
             {signals.map((sig, idx) => (
               <div
                 key={idx}
-                className="dt-group-row grid grid-cols-[68px_minmax(0,1fr)_auto] gap-x-3 py-3.5 items-start"
+                className="px-4 py-4 grid grid-cols-[68px_minmax(0,1fr)_auto] gap-x-3 items-start"
               >
                 <CuteWordSticker
                   text={sig.importance}
@@ -538,18 +569,17 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
                   compact
                   className="mt-0.5"
                 />
-                <div className="min-w-0 space-y-1.5 pt-0.5">
-                  <div className="text-[14px] leading-[22px] text-[var(--ink-primary)]">
+                <div className="min-w-0 space-y-2 pt-0.5">
+                  <div className="text-[14.5px] leading-[23px] font-medium text-[var(--ink-primary)]">
                     <InlineMathText text={sig.point} />
                     {sig.source_ref && (
-                      <span className="ml-2 inline-flex items-center rounded-md bg-[var(--surface-1)] border border-[var(--line)] px-1.5 py-0.5 text-[11px] font-mono-tabular text-[var(--ink-secondary)] align-middle">
+                      <span className="ml-2 inline-flex items-center rounded-md bg-[var(--surface-raised)] border border-[var(--line)] px-1.5 py-0.5 text-[11px] font-normal font-mono-tabular text-[var(--ink-secondary)] align-middle">
                         {sig.source_ref}
                       </span>
                     )}
                   </div>
                   {sig.pitfall && (
-                    <div className="text-[13px] leading-[21px] text-[var(--ink-secondary)]">
-                      <span className="text-[var(--ink-tertiary)] mr-1">↳</span>
+                    <div className="rounded-xl bg-[var(--surface-raised)] border border-[var(--line)] px-3 py-2 text-[13px] leading-[21px] text-[var(--ink-secondary)]">
                       <span className="dt-cute-inline-tag mr-1.5">防坑</span>
                       <InlineMathText text={sig.pitfall} />
                     </div>
@@ -566,47 +596,60 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
 
       {/* 语篇 / 理论模块 */}
       {passages.length > 0 && (
-        <section>
+        <section id="sn-passages" className="scroll-mt-14">
           <SectionTitle title={isLanguageTpl ? '精听语篇' : '理论模块'} count={passages.length} />
-          <div className="space-y-5">
+          <div className="space-y-3.5">
             {passages.map((psg, idx) => (
-              <div key={idx} className="space-y-1">
+              <article
+                key={idx}
+                className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-4 sm:p-5 space-y-2"
+              >
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="text-[15px] leading-[22px] font-semibold text-[var(--ink-primary)]">
-                    <span className="font-mono-tabular text-[var(--ink-tertiary)] font-normal mr-2">{idx + 1}</span>
-                    {psg.topic}
+                    <span className="font-mono-tabular text-[var(--accent-ink)] font-semibold mr-2">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <InlineMathText text={psg.topic} />
                   </span>
                   <TimeAnchor ms={psg.start_ms} label={psg.time_label} />
                 </div>
                 {psg.key_takeaway && (
-                  <p className="text-[14px] leading-[22px] text-[var(--ink-secondary)]">{psg.key_takeaway}</p>
-                )}
-                {psg.listening_trap && (
-                  <p className="text-[13px] leading-[21px] text-[var(--ink-secondary)]">
-                    <span className="text-[var(--ink-tertiary)]">↳ </span>
-                    <span className="text-[var(--danger)]">{isLanguageTpl ? '易漏听' : '易混淆'}</span>
-                    <span className="text-[var(--ink-tertiary)]">：</span>
-                    {psg.listening_trap}
+                  <p className="text-[14px] leading-[23px] text-[var(--ink-secondary)]">
+                    <InlineMathText text={psg.key_takeaway} />
                   </p>
                 )}
-              </div>
+                {psg.listening_trap && (
+                  <div className="rounded-xl bg-[var(--danger-tint)]/45 px-3 py-2 text-[13px] leading-[21px] text-[var(--ink-primary)]">
+                    <span className="font-semibold text-[var(--danger)] mr-1.5">{isLanguageTpl ? '易漏听' : '易混淆'}：</span>
+                    <InlineMathText text={psg.listening_trap} />
+                  </div>
+                )}
+              </article>
             ))}
           </div>
         </section>
       )}
 
-      {/* 公式：唯一保留底色的块，给数学一个舞台 */}
+      {/* 核心公式卡片组 */}
       {formulas.length > 0 && (
-        <section>
-          <SectionTitle title="公式" count={formulas.length} />
-          <div className="space-y-7">
+        <section id="sn-formulas" className="scroll-mt-14">
+          <SectionTitle title="核心公式与定理" count={formulas.length} />
+          <div className="space-y-4">
             {formulas.map((fm, idx) => (
-              <div key={idx} className="group space-y-2">
+              <article
+                key={idx}
+                className="group rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-4 sm:p-5 space-y-3"
+              >
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="flex flex-wrap items-center gap-2 text-[15px] leading-[22px] font-semibold text-[var(--ink-primary)]">
-                    <span>{fm.name}</span>
+                    <span className="inline-flex items-center justify-center rounded-md bg-[var(--accent-tint)] px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-[var(--accent-ink)]">
+                      F{String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span>
+                      <InlineMathText text={fm.name} />
+                    </span>
                     {fm.source_ref && (
-                      <span className="rounded-md bg-[var(--surface-1)] border border-[var(--line)] px-1.5 py-0.5 text-[11px] font-normal font-mono-tabular text-[var(--ink-secondary)]">
+                      <span className="rounded-md bg-[var(--surface-raised)] border border-[var(--line)] px-1.5 py-0.5 text-[11px] font-normal font-mono-tabular text-[var(--ink-secondary)]">
                         {fm.source_ref}
                       </span>
                     )}
@@ -632,43 +675,50 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
                   </span>
                 </div>
                 {fm.latex && (
-                  <div className="rounded-2xl bg-[var(--surface-group)] px-4 py-5 text-center text-[17px]">
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-raised)] px-4 py-4 text-center text-[17px] overflow-x-auto">
                     <KatexBlock latex={fm.latex} displayMode />
                   </div>
                 )}
-                {fm.condition && (
-                  <p className="text-[13px] leading-[21px] text-[var(--ink-secondary)]">
-                    <span className="text-[var(--ink-tertiary)]">适用前提：</span>
-                    <InlineMathText text={fm.condition} />
-                  </p>
+                {(fm.condition || fm.usage) && (
+                  <div className="space-y-1.5 pt-0.5 text-[13.5px] leading-[22px]">
+                    {fm.condition && (
+                      <p className="text-[var(--ink-secondary)]">
+                        <span className="font-semibold text-[var(--ink-primary)]">适用前提：</span>
+                        <InlineMathText text={fm.condition} />
+                      </p>
+                    )}
+                    {fm.usage && (
+                      <p className="text-[var(--ink-secondary)]">
+                        <span className="font-semibold text-[var(--ink-primary)]">解题套路：</span>
+                        <InlineMathText text={fm.usage} />
+                      </p>
+                    )}
+                  </div>
                 )}
-                {fm.usage && (
-                  <p className="text-[13px] leading-[21px] text-[var(--ink-secondary)]">
-                    <span className="text-[var(--ink-tertiary)]">解题套路：</span>
-                    <InlineMathText text={fm.usage} />
-                  </p>
-                )}
-              </div>
+              </article>
             ))}
           </div>
         </section>
       )}
 
-      {/* 例题 / 实操流程 */}
+      {/* 例题 / 实操流程卡片组 */}
       {examples.length > 0 && (
-        <section>
-          <SectionTitle title={isEngTpl ? '实操流程' : '例题'} count={examples.length} />
-          <div className="space-y-6">
+        <section id="sn-examples" className="scroll-mt-14">
+          <SectionTitle title={isEngTpl ? '实操流程' : '例题精解'} count={examples.length} />
+          <div className="space-y-4">
             {examples.map((ex, idx) => (
-              <div key={idx} className="space-y-2">
-                <div className="flex items-baseline justify-between gap-3">
-                  <div className="text-[15px] leading-[22px] font-semibold text-[var(--ink-primary)]">
-                    <span className="font-mono-tabular text-[var(--ink-tertiary)] font-normal mr-2">
-                      {isEngTpl ? `流程 ${idx + 1}` : `例 ${idx + 1}`}
+              <article
+                key={idx}
+                className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-4 sm:p-5 space-y-3.5"
+              >
+                <div className="flex items-baseline justify-between gap-3 border-b border-[var(--line)] pb-2.5">
+                  <div className="text-[15px] leading-[23px] font-semibold text-[var(--ink-primary)]">
+                    <span className="inline-flex items-center justify-center rounded-md bg-[var(--accent-tint)] px-1.5 py-0.5 font-mono-tabular text-[11.5px] font-semibold text-[var(--accent-ink)] mr-2 align-middle">
+                      {isEngTpl ? `流程 ${idx + 1}` : `例 ${String(idx + 1).padStart(2, '0')}`}
                     </span>
                     <InlineMathText text={ex.problem} />
                     {ex.source_ref && (
-                      <span className="ml-2 inline-flex items-center rounded-md bg-[var(--surface-1)] border border-[var(--line)] px-1.5 py-0.5 text-[11px] font-normal font-mono-tabular text-[var(--ink-secondary)] align-middle">
+                      <span className="ml-2 inline-flex items-center rounded-md bg-[var(--surface-raised)] border border-[var(--line)] px-1.5 py-0.5 text-[11px] font-normal font-mono-tabular text-[var(--ink-secondary)] align-middle">
                         {ex.source_ref}
                       </span>
                     )}
@@ -676,10 +726,12 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
                   <TimeAnchor ms={ex.start_ms} label={ex.time_label} />
                 </div>
                 {ex.steps.length > 0 && (
-                  <ol className="space-y-1">
+                  <ol className="space-y-2">
                     {ex.steps.map((st, sIdx) => (
-                      <li key={sIdx} className="grid grid-cols-[20px_minmax(0,1fr)] text-[14px] leading-[22px] text-[var(--ink-secondary)]">
-                        <span className="font-mono-tabular text-[12px] leading-[22px] text-[var(--ink-tertiary)]">{sIdx + 1}</span>
+                      <li key={sIdx} className="grid grid-cols-[24px_minmax(0,1fr)] items-baseline text-[14px] leading-[23px] text-[var(--ink-secondary)]">
+                        <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[var(--surface-raised)] border border-[var(--line)] font-mono-tabular text-[11px] font-semibold text-[var(--ink-secondary)]">
+                          {sIdx + 1}
+                        </span>
                         <span>
                           <InlineMathText text={st.replace(/^步骤\s*\d+[：:]\s*/, '')} />
                         </span>
@@ -688,14 +740,12 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
                   </ol>
                 )}
                 {ex.key_trap && (
-                  <p className="text-[13px] leading-[21px] text-[var(--ink-secondary)]">
-                    <span className="text-[var(--ink-tertiary)]">↳ </span>
-                    <span className="text-[var(--danger)]">防翻车</span>
-                    <span className="text-[var(--ink-tertiary)]">：</span>
+                  <div className="rounded-xl bg-[var(--danger-tint)]/45 px-3.5 py-2.5 text-[13px] leading-[21px] text-[var(--ink-primary)]">
+                    <span className="font-semibold text-[var(--danger)] mr-1.5">防翻车提醒：</span>
                     <InlineMathText text={ex.key_trap} />
-                  </p>
+                  </div>
                 )}
-              </div>
+              </article>
             ))}
           </div>
         </section>
@@ -703,7 +753,7 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
 
       {/* 词汇与短语 */}
       {glossary.length > 0 && (
-        <section>
+        <section id="sn-glossary" className="scroll-mt-14">
           <SectionTitle
             title="词汇与短语"
             count={glossary.length}
@@ -769,9 +819,9 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
 
       {/* 课堂脉络 */}
       {chapters.length > 0 && (
-        <section>
+        <section id="sn-chapters" className="scroll-mt-14">
           <SectionTitle title="课堂脉络" count={chapters.length} />
-          <div className="space-y-px">
+          <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-2 space-y-0.5">
             {chapters.map((ch, idx) => {
               const isCur = idx === activeChIdx;
               return (
@@ -779,21 +829,25 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
                   key={idx}
                   type="button"
                   onClick={() => onSeekMs(ch.start_ms)}
-                  className={`relative w-full text-left grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 rounded-lg px-3 py-2 -mx-3 transition-colors cursor-pointer ${
+                  className={`relative w-full text-left grid grid-cols-[68px_minmax(0,1fr)] gap-x-3 rounded-xl px-3 py-2.5 transition-colors cursor-pointer ${
                     isCur ? 'bg-[var(--accent-tint)]' : 'hover:bg-[var(--surface-hover)]'
                   }`}
                 >
                   <span
-                    className={`font-mono-tabular text-[12px] leading-[22px] ${
+                    className={`font-mono-tabular text-[12px] leading-[22px] font-medium ${
                       isCur ? 'text-[var(--accent-ink)]' : 'text-[var(--ink-tertiary)]'
                     }`}
                   >
                     {ch.time_label}
                   </span>
-                  <span className="min-w-0">
-                    <span className="block text-[14px] leading-[22px] font-medium text-[var(--ink-primary)]">{ch.title}</span>
+                  <span className="min-w-0 space-y-0.5">
+                    <span className="block text-[14px] leading-[22px] font-semibold text-[var(--ink-primary)]">
+                      <InlineMathText text={ch.title} />
+                    </span>
                     {ch.summary && (
-                      <span className="block text-[13px] leading-[21px] text-[var(--ink-tertiary)]">{ch.summary}</span>
+                      <span className="block text-[13px] leading-[21px] text-[var(--ink-secondary)]">
+                        <InlineMathText text={ch.summary} />
+                      </span>
                     )}
                   </span>
                 </button>

@@ -359,6 +359,16 @@ def collect_pending_classroom_notices(db: Database, cfg: Dict[str, Any]) -> List
             "FROM sessions WHERE study_notes_json IS NOT NULL AND study_notes_json != '' "
             "ORDER BY record_date DESC, id DESC LIMIT 24"
         ).fetchall()
+        sids = [r["id"] for r in rows]
+        segs_by_sid: Dict[str, List[Dict[str, Any]]] = {}
+        if sids:
+            ph = ",".join("?" for _ in sids)
+            for gr in conn.execute(
+                f"SELECT id, session_id, start_ms, wall_start, speaker_name, text "
+                f"FROM segments WHERE session_id IN ({ph}) ORDER BY session_id ASC, start_ms ASC, seq_idx ASC",
+                sids,
+            ).fetchall():
+                segs_by_sid.setdefault(gr["session_id"], []).append(dict(gr))
 
     for r in rows:
         try:
@@ -367,6 +377,7 @@ def collect_pending_classroom_notices(db: Database, cfg: Dict[str, Any]) -> List
             continue
         subj = r["subject_name"] or sn.get("subject_name") or "课堂讲义"
         items = sn.get("assignments_and_deadlines") or []
+        seg_list = segs_by_sid.get(r["id"]) or []
         for idx, it in enumerate(items):
             if not isinstance(it, dict):
                 continue
@@ -379,6 +390,15 @@ def collect_pending_classroom_notices(db: Database, cfg: Dict[str, Any]) -> List
             ddl = str(it.get("deadline") or "").strip()
             tl = str(it.get("time_label") or "00:00:00").strip()
             start_ms = int(it.get("start_ms") or 0)
+            matched_seg_id = 0
+            evidence_quote = ""
+            if seg_list:
+                best_i = min(range(len(seg_list)), key=lambda k: abs(int(seg_list[k]["start_ms"]) - start_ms))
+                if abs(int(seg_list[best_i]["start_ms"]) - start_ms) <= 45000:
+                    matched_seg_id = int(seg_list[best_i]["id"])
+                    lo = max(0, best_i - 1)
+                    hi = min(len(seg_list), best_i + 2)
+                    evidence_quote = " ".join((seg_list[k].get("text") or "").strip() for k in range(lo, hi) if (seg_list[k].get("text") or "").strip())
             display_title = f"[{subj}] {task_txt}" + (f"（截止：{ddl}）" if ddl and ddl not in task_txt else "")
             out.append({
                 "id": -1000 - len(out),
@@ -386,9 +406,11 @@ def collect_pending_classroom_notices(db: Database, cfg: Dict[str, Any]) -> List
                 "source_kind": "classroom",
                 "subject_name": subj,
                 "session_id": r["id"],
+                "seg_id": matched_seg_id,
                 "category": "class_notice",
                 "title": display_title,
                 "body": task_txt,
+                "evidence_quote": evidence_quote,
                 "deadline": ddl,
                 "wall_time": tl,
                 "start_ms": start_ms,
@@ -404,7 +426,20 @@ def triage_classroom_notice(
     notice_key: str,
     title: str,
     action: str,
+    source_session_id: str = "",
+    source_seg_id: int = 0,
+    source_start_ms: int = 0,
+    source_time_label: str = "",
+    source_quote: str = "",
+    source_title: str = "",
 ) -> Optional[int]:
+    matched_notice: Optional[Dict[str, Any]] = None
+    if action == "to_inbox" and notice_key and not source_session_id:
+        for cand in collect_pending_classroom_notices(db, cfg):
+            if cand.get("notice_key") == notice_key:
+                matched_notice = cand
+                break
+
     state = load_ui_mods_state(cfg)
     dismissed: List[str] = list(state.get("dismissed_class_notices") or [])
     if notice_key and notice_key not in dismissed:
@@ -413,7 +448,26 @@ def triage_classroom_notice(
     save_ui_mods_state(cfg, state)
     created_inbox_id: Optional[int] = None
     if action == "to_inbox" and title.strip():
-        items = db.add_inbox_item(title=title.strip(), bucket="personal_todo", note="来自课堂重要通知识别")
+        eff_sid = source_session_id or (matched_notice or {}).get("session_id") or ""
+        eff_seg = int(source_seg_id or (matched_notice or {}).get("seg_id") or 0)
+        eff_ms = int(source_start_ms or (matched_notice or {}).get("start_ms") or 0)
+        eff_tl = source_time_label or (matched_notice or {}).get("wall_time") or ""
+        eff_quote = source_quote or (matched_notice or {}).get("evidence_quote") or ""
+        eff_stitle = source_title or (matched_notice or {}).get("session_title") or ""
+        subj_lbl = (matched_notice or {}).get("subject_name") or ""
+        ddl_lbl = (matched_notice or {}).get("deadline") or ""
+        note_parts = [p for p in [f"来自《{subj_lbl}》课堂通知" if subj_lbl else "来自课堂重要通知识别", f"时间节点：{ddl_lbl}" if ddl_lbl else ""] if p]
+        items = db.add_inbox_item(
+            title=title.strip(),
+            bucket="personal_todo",
+            note=" · ".join(note_parts),
+            source_session_id=eff_sid,
+            source_seg_id=eff_seg,
+            source_start_ms=eff_ms,
+            source_time_label=eff_tl,
+            source_quote=eff_quote,
+            source_title=eff_stitle,
+        )
         if items:
             created_inbox_id = max(int(x["id"]) for x in items)
     return created_inbox_id
@@ -1046,9 +1100,99 @@ def build_demo_bootstrap_payload(cfg: Dict[str, Any], app_version: str) -> Dict[
             ],
             "projects": [],
             "inbox_items": [
-                {"id": -101, "title": "核对 KiCad Type-C CC1/CC2 5.1kΩ 下拉电阻封装", "bucket": "personal_todo", "status": "pending", "priority": "normal", "note": "检查 0402 焊盘间距", "source_session_id": "", "source_seg_id": 0, "created_at": today_iso, "updated_at": today_iso},
-                {"id": -102, "title": "完成工程力学第 3 讲空间力矩叉积推导题", "bucket": "personal_todo", "status": "pending", "priority": "normal", "note": "", "source_session_id": "", "source_seg_id": 0, "created_at": today_iso, "updated_at": today_iso},
-                {"id": -103, "title": "整理 DayTrace GitHub 开源 README 与 Mod 开发示例", "bucket": "personal_todo", "status": "done", "priority": "normal", "note": "", "source_session_id": "", "source_seg_id": 0, "created_at": today_iso, "updated_at": today_iso},
+                {
+                    "id": -101,
+                    "title": "核对 KiCad Type-C CC1/CC2 5.1kΩ 下拉电阻封装",
+                    "bucket": "personal_todo",
+                    "status": "pending",
+                    "priority": "normal",
+                    "note": "来自《嵌入式系统设计》课堂通知 · 检查 0402 焊盘间距",
+                    "source_session_id": "demo_sess_eda_02",
+                    "source_seg_id": -301,
+                    "source_start_ms": 4120000,
+                    "source_time_label": "01:08:40",
+                    "source_title": "第2讲：ESP32-S3 电源退耦、I2S 数字硅麦与射频净空规范",
+                    "source_subject": "嵌入式系统设计",
+                    "source_date": today_iso,
+                    "source_quote": "Type-C 母座的 CC1 和 CC2 引脚必须各自独立接一颗 5.1k 欧姆下拉电阻到地，千万别共用一颗，否则 C-to-C 快充线插上去完全不供电。",
+                    "source_context_lines": [
+                        {
+                            "seg_id": -301,
+                            "speaker_name": "林教授",
+                            "time_label": "01:08:40",
+                            "wall_start": "15:38:40",
+                            "start_ms": 4120000,
+                            "clip_rel_path": "",
+                            "text": "Type-C 母座的 CC1 和 CC2 引脚必须各自独立接一颗 5.1k 欧姆下拉电阻到地，千万别共用一颗，否则 C-to-C 快充线插上去完全不供电。",
+                            "is_anchor": True,
+                        }
+                    ],
+                    "created_at": today_iso,
+                    "updated_at": today_iso,
+                },
+                {
+                    "id": -102,
+                    "title": "完成工程力学第 3 讲空间力矩叉积推导题",
+                    "bucket": "personal_todo",
+                    "status": "pending",
+                    "priority": "normal",
+                    "note": "来自《高等工程力学》课堂通知 · 周三 10:25 小测",
+                    "source_session_id": "demo_sess_mech_03",
+                    "source_seg_id": -102,
+                    "source_start_ms": 2775000,
+                    "source_time_label": "00:46:15",
+                    "source_title": "第3讲：刚体空间力矩、叉积运算与力螺旋简化",
+                    "source_subject": "高等工程力学",
+                    "source_date": today_iso,
+                    "source_quote": "Wednesday morning we start with a 15-minute MCQ quiz on vector cross products and moment shifting. Bring paper and pen, no tablets.",
+                    "source_context_lines": [
+                        {
+                            "seg_id": -102,
+                            "speaker_name": "授课讲师",
+                            "time_label": "00:46:15",
+                            "wall_start": "11:11:15",
+                            "start_ms": 2775000,
+                            "clip_rel_path": "",
+                            "text": "Wednesday morning we start with a 15-minute MCQ quiz on vector cross products and moment shifting. Bring paper and pen, no tablets.",
+                            "is_anchor": True,
+                        }
+                    ],
+                    "created_at": today_iso,
+                    "updated_at": today_iso,
+                },
+                {
+                    "id": -103,
+                    "title": "整理 DayTrace GitHub 开源 README 与 Mod 开发示例",
+                    "bucket": "personal_todo",
+                    "status": "done",
+                    "priority": "normal",
+                    "note": "",
+                    "source_session_id": "",
+                    "source_seg_id": 0,
+                    "created_at": today_iso,
+                    "updated_at": today_iso,
+                },
+            ],
+            "archived_inbox_items": [
+                {
+                    "id": -104,
+                    "title": "登录课程平台确认已下载高等工程力学全套讲义 PDF",
+                    "bucket": "personal_todo",
+                    "status": "archived",
+                    "priority": "normal",
+                    "note": "来自《高等工程力学》课堂通知",
+                    "source_session_id": "demo_sess_mech_03",
+                    "source_seg_id": 0,
+                    "source_start_ms": 320000,
+                    "source_time_label": "00:05:20",
+                    "source_title": "第3讲：刚体空间力矩、叉积运算与力螺旋简化",
+                    "source_subject": "高等工程力学",
+                    "source_date": today_iso,
+                    "source_quote": "Please check Moodle tonight and make sure everyone can open the Course Material and Tutorial PDFs.",
+                    "archived_at": today_iso,
+                    "created_at": yesterday_iso,
+                    "updated_at": today_iso,
+                }
             ],
             "voice_captured_cards": [
                 {

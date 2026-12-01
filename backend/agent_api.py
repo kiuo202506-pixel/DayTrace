@@ -1075,9 +1075,47 @@ def create_agent_router(
             raise HTTPException(status_code=400, detail="待办标题不能为空")
         bucket = str(payload.get("bucket") or "personal_todo").strip()
         note = str(payload.get("note") or "").strip()
+        priority = str(payload.get("priority") or "normal").strip()
         _check_no_forbidden_words(title, note)
-        items = db.add_inbox_item(title=title, bucket=bucket, note=note)
+        items = db.add_inbox_item(
+            title=title,
+            bucket=bucket,
+            note=note,
+            priority=priority,
+            source_session_id=str(payload.get("source_session_id") or ""),
+            source_seg_id=int(payload.get("source_seg_id") or 0),
+            source_start_ms=int(payload.get("source_start_ms") or 0),
+            source_time_label=str(payload.get("source_time_label") or ""),
+            source_quote=str(payload.get("source_quote") or ""),
+            source_title=str(payload.get("source_title") or ""),
+        )
         return {"ok": True, "count": len(items), "inbox_items": items[:25]}
+
+    @router.patch("/inbox/{item_id}")
+    def agent_patch_inbox(item_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+        _check_no_forbidden_words(
+            str(payload.get("title") or ""),
+            str(payload.get("note") or ""),
+        )
+        items = db.update_inbox_item(
+            item_id,
+            status=payload.get("status"),
+            bucket=payload.get("bucket"),
+            title=payload.get("title"),
+            note=payload.get("note"),
+            priority=payload.get("priority"),
+            source_session_id=payload.get("source_session_id"),
+            source_seg_id=payload.get("source_seg_id"),
+            source_start_ms=payload.get("source_start_ms"),
+            source_time_label=payload.get("source_time_label"),
+            source_quote=payload.get("source_quote"),
+            source_title=payload.get("source_title"),
+        )
+        return {
+            "ok": True,
+            "inbox_items": items[:25],
+            "archived_inbox_items": db.list_archived_inbox_items()[:25],
+        }
 
     @router.get("/session/{session_id}/refine-context")
     def agent_get_refine_context(session_id: str, include_paragraphs: bool = True) -> Dict[str, Any]:
@@ -1164,6 +1202,7 @@ def create_agent_router(
                 "active_study_version": sess.get("active_study_version") or 1,
                 "merged_sources": sess.get("merged_sources") or [],
                 "existing_study_notes": sess.get("study_notes") or {},
+                "existing_structured_notes": sess.get("structured_notes") or {},
             },
             "asr_diagnostics": diag,
             "sibling_sessions": sibling_sessions,
@@ -1177,8 +1216,10 @@ def create_agent_router(
                 "general_endpoint": f"POST /api/agent/sessions/{session_id}/writeback-general (MCP action='writeback_general')",
                 "merge_endpoint": f"POST /api/agent/sessions/{session_id}/merge-secondary (MCP action='merge_sessions')",
                 "rules": [
+                    "凡属课程学习录音（有 subject_name 或 mode='classroom'），默认采用双产出（analysis_track='both'）：请务必同时写回「学科讲义」(writeback-study) 与「课堂纪要」(writeback-general，传 target_track='both')，绝不可只写讲义漏掉纪要！",
                     "所有 time_label 必须取自 paragraphs 真实出现的 [HH:MM:SS] 时间戳，严禁编造。",
                     "若 subject_resources 中已绑定本科目教材、习题集或高分参考笔记 PDF，请直接读取对应资料做多维交叉印证，并在考点、公式、例题的 source_ref 字段标注具体出处（如 'Course material Ch.1 p.12' / 'Tutorial 1.1.4' / '参考笔记 p.10'）。",
+                    "通用纪要 (writeback-general) 的 overview、outline_sections.items.points 等所有文字中凡出现数学符号或向量公式，同样必须用 $...$ 包裹以便 KaTeX 渲染。",
                     "若 sibling_sessions 存在同堂双机位备份录音，比对补全漏字后可调用 merge-secondary 将副录音安全归档并合入主录音。",
                     "对杂音过大确实听不清的片段，切勿脑补编造，直接填入 uncertain_ranges 诚实标注时间点与原因。",
                     "所有数学公式字段必须保持花括号 {} 与 \\left/\\right 严格配对，禁止使用任何全局禁用黑话词。",
@@ -1293,9 +1334,13 @@ def create_agent_router(
         existing_versions.append(study_notes)
 
         cur_track = (sess.get("analysis_track") or "general").strip()
-        new_track = "both" if cur_track == "general" else cur_track
-        if cur_track not in ("study", "both"):
-            new_track = "study"
+        has_gen = bool((sess.get("structured_notes") or {}).get("overview"))
+        if cur_track == "general" or (cur_track == "study" and has_gen):
+            new_track = "both"
+        elif cur_track in ("study", "both"):
+            new_track = cur_track
+        else:
+            new_track = "both"
         new_title = req.session_title.strip() or sess.get("title") or study_notes["lecture_title"]
 
         cal_start = req.calibrated_wall_start.strip()
@@ -1476,6 +1521,9 @@ def create_agent_router(
                         collected.append(child)
         if not collected:
             raise HTTPException(status_code=400, detail="指定路径下未找到受支持的音频文件")
+        eff_track = req.analysis_track
+        if (req.subject_name.strip() or req.mode == "classroom") and eff_track in ("general", "study"):
+            eff_track = "both"
         detail = ingest_fn(
             collected,
             title=req.title,
@@ -1483,7 +1531,7 @@ def create_agent_router(
             mode=req.mode,
             asr_engine=req.asr_engine,
             scene_hint=req.scene_hint,
-            analysis_track=req.analysis_track,
+            analysis_track=eff_track,
             subject_name=req.subject_name,
             subject_template=req.subject_template,
             delete_device_originals=False,

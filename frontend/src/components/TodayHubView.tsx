@@ -46,6 +46,7 @@ interface TodayHubViewProps {
   onOpenSession: (sessionId: string, seekMs?: number, wallTimeHint?: string) => void;
   onOpenVocabBook?: () => void;
   onOpenModStudio?: () => void;
+  onOpenTodosHub?: () => void;
   onTriageVoiceCard?: (
     cardId: number,
     title: string,
@@ -108,6 +109,7 @@ export const TodayHubView: React.FC<TodayHubViewProps> = ({
   onOpenSession,
   onOpenVocabBook,
   onOpenModStudio,
+  onOpenTodosHub,
   onTriageVoiceCard,
   onBatchDismissNotices,
 }) => {
@@ -201,31 +203,46 @@ export const TodayHubView: React.FC<TodayHubViewProps> = ({
     if (wid === 'todo') {
       return (
         <section key="todo" className="dt-glass-card p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="dt-section-title flex items-center">
               待办事项
               <span className="dt-count">{pendingTodos.length}</span>
             </h2>
 
-            {completedTodos.length > 0 && (
-              <div className="flex items-center gap-1 -mr-2">
+            <div className="flex items-center gap-1 -mr-2">
+              {completedTodos.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowCompleted((p) => !p)}
+                    className="btn-ghost !h-7 !text-[12px] !text-[var(--ink-tertiary)] hover:!text-[var(--ink-primary)]"
+                  >
+                    {showCompleted ? '隐藏已完成' : `已完成 (${completedTodos.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onArchiveDoneTodos(true)}
+                    className="btn-ghost !h-7 !text-[12px] !text-[var(--ink-tertiary)] hover:!text-[var(--ink-primary)]"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>归档</span>
+                  </button>
+                </>
+              )}
+              {onOpenTodosHub && (
                 <button
                   type="button"
-                  onClick={() => setShowCompleted((p) => !p)}
-                  className="btn-ghost !h-7 !text-[12px] !text-[var(--ink-tertiary)] hover:!text-[var(--ink-primary)]"
+                  onClick={onOpenTodosHub}
+                  className="btn-ghost !h-7 !text-[12px] !text-[var(--accent-ink)]"
                 >
-                  {showCompleted ? '隐藏已完成' : `已完成 (${completedTodos.length})`}
+                  <span>
+                    全部与归档
+                    {(hub.archived_inbox_items?.length || 0) > 0 ? ` (${hub.archived_inbox_items?.length})` : ''}
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onArchiveDoneTodos(true)}
-                  className="btn-ghost !h-7 !text-[12px] !text-[var(--ink-tertiary)] hover:!text-[var(--ink-primary)]"
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>归档</span>
-                </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           <form
@@ -313,21 +330,55 @@ export const TodayHubView: React.FC<TodayHubViewProps> = ({
                           </div>
                         </form>
                       ) : (
-                        <div
-                          onClick={() => {
-                            if (!onEditTodo) return;
-                            setEditingTodoId(item.id);
-                            setEditTodoTitle(item.title);
-                            setEditTodoNote(item.note || '');
-                          }}
-                          title={onEditTodo ? '点击修改内容或备注' : undefined}
-                          className={`min-w-0 flex-1 ${onEditTodo ? 'cursor-text' : ''}`}
-                        >
-                          <div className="text-[14px] leading-[22px] font-medium text-[var(--ink-primary)]">{item.title}</div>
-                          {item.note && (
-                            <div className="mt-0.5 text-[12px] text-[var(--ink-tertiary)] line-clamp-1">
-                              {item.note}
-                            </div>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div
+                            onClick={() => {
+                              if (!onEditTodo) return;
+                              setEditingTodoId(item.id);
+                              setEditTodoTitle(item.title);
+                              setEditTodoNote(item.note || '');
+                            }}
+                            title={onEditTodo ? '点击修改内容或备注' : undefined}
+                            className={onEditTodo ? 'cursor-text' : ''}
+                          >
+                            <div className="text-[14px] leading-[22px] font-medium text-[var(--ink-primary)]">{item.title}</div>
+                            {item.note && (
+                              <div className="mt-0.5 text-[12px] text-[var(--ink-tertiary)] line-clamp-1">
+                                {item.note}
+                              </div>
+                            )}
+                          </div>
+
+                          {(item.source_session_id || item.source_quote) && (
+                            <details className="group text-[12px]">
+                              <summary className="list-none inline-flex flex-wrap items-center gap-2 text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] cursor-pointer">
+                                <span className="inline-flex items-center gap-1 text-[var(--accent-ink)] font-medium">
+                                  <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
+                                  <span>{item.source_subject || '录音原话出处'}</span>
+                                </span>
+                                {item.source_time_label && (
+                                  <span className="font-mono-tabular">{item.source_time_label}</span>
+                                )}
+                                {item.source_session_id && (
+                                  <button
+                                    type="button"
+                                    onClick={(ev) => {
+                                      ev.preventDefault();
+                                      ev.stopPropagation();
+                                      onOpenSession(item.source_session_id, item.source_start_ms, item.source_time_label);
+                                    }}
+                                    className="text-[var(--ink-secondary)] hover:text-[var(--accent-ink)] underline cursor-pointer"
+                                  >
+                                    跳转原录音
+                                  </button>
+                                )}
+                              </summary>
+                              {item.source_quote && (
+                                <blockquote className="mt-1.5 rounded-lg bg-[var(--surface-1)] border-l-2 border-[var(--accent)] px-2.5 py-1.5 text-[12px] leading-[19px] text-[var(--ink-secondary)]">
+                                  {item.source_quote}
+                                </blockquote>
+                              )}
+                            </details>
                           )}
                         </div>
                       )}

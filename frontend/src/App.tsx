@@ -68,6 +68,7 @@ import {
   ModuleReviewIcon,
   ModuleStudyIcon,
   ModuleTodayIcon,
+  ModuleTodoIcon,
   SidebarToggleIcon,
 } from './components/BrandIcons';
 import { identityColor } from './identity';
@@ -79,6 +80,7 @@ import { DailyHubView } from './components/DailyHubView';
 import { StudyHubView } from './components/StudyHubView';
 import { VocabBookView } from './components/VocabBookView';
 import { TodayHubView } from './components/TodayHubView';
+import { TodosHubView } from './components/TodosHubView';
 import { FdeBenchView, PeopleCrmView } from './components/PersonalHubViews';
 import { ModAndThemeHubView } from './components/ModAndThemeHubView';
 import { ChangelogView, DesktopWidgetView, HeaderTaskCapsule } from './components/ChangelogAndWidgetViews';
@@ -122,7 +124,7 @@ const DayTraceStudio: React.FC = () => {
     () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === '1'
   );
   const [modsState, setModsState] = useState<ModsStatePayload | null>(null);
-  const [appModule, setAppModule] = useState<'now' | 'general' | 'study' | 'fde'>('now');
+  const [appModule, setAppModule] = useState<'now' | 'todos' | 'general' | 'study' | 'fde'>('now');
   const [viewingNowHub, setViewingNowHub] = useState<boolean>(true);
   const [viewingChangelog, setViewingChangelog] = useState<boolean>(false);
   const [appVersion, setAppVersion] = useState<string>('v1.0.0');
@@ -281,6 +283,7 @@ const DayTraceStudio: React.FC = () => {
     let prefix = '今日概览';
     if (viewingChangelog) prefix = '开发日志';
     else if (viewingNowHub) prefix = '今日概览';
+    else if (appModule === 'todos') prefix = '待办事项';
     else if (appModule === 'fde') prefix = fdeSubTab === 'mods' ? '外观与拓展' : '人物与声纹';
     else if (viewingVocabBook) prefix = '原声单词本';
     else if (viewingStudyHub) prefix = activeStudySubject ? `${activeStudySubject} · 课程学习` : '课程学习';
@@ -857,6 +860,7 @@ const DayTraceStudio: React.FC = () => {
         !viewingNowHub &&
         !viewingStudyHub &&
         !viewingVocabBook &&
+        appModule !== 'todos' &&
         appModule !== 'fde' &&
         !activeDay &&
         Boolean(activeSession);
@@ -1204,10 +1208,363 @@ const DayTraceStudio: React.FC = () => {
     [days.length, daysWithStudy.length]
   );
 
+  const pendingTodoBadgeCount = useMemo(() => {
+    return (todayHub?.inbox_items || []).filter((i) => i.status === 'pending').length;
+  }, [todayHub?.inbox_items]);
+
+  const handleAddTodoItem = useCallback(
+    async (title: string, bucket = 'personal_todo', priority = 'normal', note = '') => {
+      if (demoMode) {
+        setTodayHub((prev) =>
+          prev
+            ? {
+                ...prev,
+                inbox_items: [
+                  {
+                    id: Date.now(),
+                    title,
+                    bucket,
+                    status: 'pending',
+                    priority,
+                    note,
+                    source_session_id: '',
+                    source_seg_id: 0,
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                  },
+                  ...prev.inbox_items,
+                ],
+              }
+            : prev
+        );
+        pushToast('已新增待办（演示预览）');
+        return;
+      }
+      const res = await apiFetch<{ inbox_items: InboxItem[]; archived_inbox_items?: InboxItem[] }>(
+        '/api/personal/inbox',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title, bucket, priority, note }),
+        }
+      );
+      setTodayHub((prev) =>
+        prev
+          ? {
+              ...prev,
+              inbox_items: res.inbox_items,
+              archived_inbox_items: res.archived_inbox_items ?? prev.archived_inbox_items,
+            }
+          : prev
+      );
+    },
+    [demoMode, pushToast]
+  );
+
+  const handleEditTodoItem = useCallback(
+    async (item: InboxItem, nextTitle: string, nextNote: string, bucket?: string, priority?: string) => {
+      if (demoMode) {
+        setTodayHub((prev) =>
+          prev
+            ? {
+                ...prev,
+                inbox_items: prev.inbox_items.map((it) =>
+                  it.id === item.id ? { ...it, title: nextTitle, note: nextNote } : it
+                ),
+                archived_inbox_items: (prev.archived_inbox_items || []).map((it) =>
+                  it.id === item.id ? { ...it, title: nextTitle, note: nextNote } : it
+                ),
+              }
+            : prev
+        );
+        pushToast('已修改待办内容（演示预览）');
+        return;
+      }
+      const res = await apiFetch<{ inbox_items: InboxItem[]; archived_inbox_items?: InboxItem[] }>(
+        `/api/personal/inbox/${item.id}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: nextTitle, note: nextNote, bucket, priority }),
+        }
+      );
+      setTodayHub((prev) =>
+        prev
+          ? {
+              ...prev,
+              inbox_items: res.inbox_items,
+              archived_inbox_items: res.archived_inbox_items ?? prev.archived_inbox_items,
+            }
+          : prev
+      );
+      pushToast('已保存待办修改');
+    },
+    [demoMode, pushToast]
+  );
+
+  const handlePatchTodoStatus = useCallback(
+    async (item: InboxItem, nextStatus: 'pending' | 'done' | 'archived') => {
+      if (demoMode) {
+        setTodayHub((prev) => {
+          if (!prev) return prev;
+          const updated = { ...item, status: nextStatus, updated_at: new Date().toISOString() };
+          const restActive = prev.inbox_items.filter((x) => x.id !== item.id);
+          const restArch = (prev.archived_inbox_items || []).filter((x) => x.id !== item.id);
+          if (nextStatus === 'archived') {
+            return { ...prev, inbox_items: restActive, archived_inbox_items: [updated, ...restArch] };
+          }
+          return { ...prev, inbox_items: [updated, ...restActive], archived_inbox_items: restArch };
+        });
+        if (item.status === 'archived' && nextStatus === 'pending') {
+          pushToast('已将归档待办恢复至进行中（演示预览）');
+        }
+        return;
+      }
+      const res = await apiFetch<{ inbox_items: InboxItem[]; archived_inbox_items?: InboxItem[] }>(
+        `/api/personal/inbox/${item.id}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      setTodayHub((prev) =>
+        prev
+          ? {
+              ...prev,
+              inbox_items: res.inbox_items,
+              archived_inbox_items: res.archived_inbox_items ?? prev.archived_inbox_items,
+            }
+          : prev
+      );
+      if (item.status === 'archived' && nextStatus === 'pending') {
+        pushToast('已将归档事项恢复到进行中待办');
+      }
+    },
+    [demoMode, pushToast]
+  );
+
+  const handleDeleteTodoItem = useCallback(
+    async (item: InboxItem) => {
+      if (demoMode) {
+        setTodayHub((prev) =>
+          prev
+            ? {
+                ...prev,
+                inbox_items: prev.inbox_items.filter((it) => it.id !== item.id),
+                archived_inbox_items: (prev.archived_inbox_items || []).filter((it) => it.id !== item.id),
+              }
+            : prev
+        );
+        pushToast(`已移除待办「${item.title.slice(0, 16)}」（演示预览）`);
+        return;
+      }
+      const res = await apiFetch<{
+        inbox_items: InboxItem[];
+        archived_inbox_items?: InboxItem[];
+        undo_token?: string;
+      }>(`/api/personal/inbox/${item.id}`, { method: 'DELETE' });
+      setTodayHub((prev) =>
+        prev
+          ? {
+              ...prev,
+              inbox_items: res.inbox_items,
+              archived_inbox_items: res.archived_inbox_items ?? prev.archived_inbox_items,
+            }
+          : prev
+      );
+      pushUndoToken(`已移除待办「${item.title.slice(0, 16)}」`, res.undo_token);
+    },
+    [demoMode, pushToast, pushUndoToken]
+  );
+
+  const handleArchiveDoneTodos = useCallback(
+    async (writeFlow: boolean) => {
+      if (demoMode) {
+        setTodayHub((prev) => {
+          if (!prev) return prev;
+          const moving = prev.inbox_items
+            .filter((it) => it.status === 'done')
+            .map((it) => ({ ...it, status: 'archived', archived_at: prev.today_iso }));
+          return {
+            ...prev,
+            inbox_items: prev.inbox_items.filter((it) => it.status !== 'done'),
+            archived_inbox_items: [...moving, ...(prev.archived_inbox_items || [])],
+          };
+        });
+        pushToast('已归档已完成事项，可在「已归档历史」查阅或恢复（演示预览）');
+        return;
+      }
+      const res = await apiFetch<{
+        archived_count: number;
+        inbox_items?: InboxItem[];
+        archived_inbox_items?: InboxItem[];
+        today_hub: TodayHubPayload;
+        undo_token?: string | null;
+      }>('/api/personal/inbox/archive-done', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ write_flow_log: writeFlow }),
+      });
+      if (res.today_hub) setTodayHub(res.today_hub);
+      pushUndoToken(`已归档 ${res.archived_count} 条已完成待办（可在已归档历史查看）`, res.undo_token);
+    },
+    [demoMode, pushToast, pushUndoToken]
+  );
+
+  const handleOpenSessionWithJump = useCallback(
+    async (sid: string, seekMs?: number, wallTimeHint?: string) => {
+      const hit = sessions.find((s) => s.id === sid);
+      const isStudySess = Boolean(hit?.subject_name) || hit?.analysis_track === 'study';
+      setAppModule(isStudySess ? 'study' : 'general');
+      if (isStudySess && hit?.subject_name) {
+        setActiveStudySubject(hit.subject_name);
+      }
+      setViewingNowHub(false);
+      setViewingStudyHub(false);
+      setViewingVocabBook(false);
+      setViewingChangelog(false);
+      setActiveDay(null);
+      await loadSession(sid);
+      const cached = sessionCacheRef.current.get(sid);
+      const wallHit = wallTimeHint
+        ? cached?.segments.find((g) => g.wall_start === wallTimeHint)
+        : undefined;
+      const parsedMs = seekMs ?? parseRelTimeToMs(wallTimeHint);
+      if (wallHit) {
+        setJumpTarget({ segId: wallHit.id, startMs: wallHit.start_ms, nonce: Date.now() });
+      } else if (parsedMs != null && cached?.segments.length) {
+        const segHit = cached.segments.find((g) => g.end_ms >= parsedMs) || cached.segments[0];
+        setJumpTarget({ segId: segHit.id, startMs: parsedMs, nonce: Date.now() });
+      }
+    },
+    [loadSession, sessions]
+  );
+
+  const handleTriageVoiceCard = useCallback(
+    async (
+      cardId: number,
+      title: string,
+      action: 'to_inbox' | 'dismiss',
+      bucket = 'personal_todo',
+      noticeKey?: string
+    ) => {
+      const matchedCap = (todayHub?.voice_captured_cards || []).find((c) =>
+        noticeKey ? c.notice_key === noticeKey : c.id === cardId
+      );
+      if (demoMode) {
+        setTodayHub((prev) =>
+          prev
+            ? {
+                ...prev,
+                inbox_items:
+                  action === 'to_inbox'
+                    ? [
+                        {
+                          id: Date.now(),
+                          title,
+                          bucket: bucket as InboxItem['bucket'],
+                          status: 'pending' as const,
+                          priority: 'normal',
+                          note: matchedCap?.subject_name ? `来自《${matchedCap.subject_name}》课堂通知` : '',
+                          source_session_id: matchedCap?.session_id || '',
+                          source_seg_id: matchedCap?.seg_id || 0,
+                          source_start_ms: matchedCap?.start_ms || 0,
+                          source_time_label: matchedCap?.wall_time || '',
+                          source_quote: matchedCap?.evidence_quote || '',
+                          source_title: matchedCap?.session_title || '',
+                          source_subject: matchedCap?.subject_name || '',
+                          source_date: matchedCap?.record_date || '',
+                          created_at: new Date().toISOString(),
+                          updated_at: new Date().toISOString(),
+                        },
+                        ...prev.inbox_items,
+                      ]
+                    : prev.inbox_items,
+                voice_captured_cards: prev.voice_captured_cards.filter((c) =>
+                  noticeKey ? c.notice_key !== noticeKey : c.id !== cardId
+                ),
+              }
+            : prev
+        );
+        pushToast(action === 'to_inbox' ? `已加入待办：「${title.slice(0, 16)}」` : '已忽略该提醒');
+        return;
+      }
+      const res = await apiFetch<{
+        ok: boolean;
+        undo_token?: string;
+        today_hub: TodayHubPayload;
+      }>(`/api/personal/voice-card/${cardId}/triage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          bucket,
+          selected_date: todayHub?.selected_date || '',
+          notice_key: noticeKey || '',
+          title,
+          source_session_id: matchedCap?.session_id || '',
+          source_seg_id: matchedCap?.seg_id || 0,
+          source_start_ms: matchedCap?.start_ms || 0,
+          source_time_label: matchedCap?.wall_time || '',
+          source_quote: matchedCap?.evidence_quote || '',
+          source_title: matchedCap?.session_title || '',
+        }),
+      });
+      setTodayHub(res.today_hub);
+      pushUndoToken(
+        action === 'to_inbox'
+          ? `已加入待办：「${title.slice(0, 16)}」`
+          : `已忽略提醒：「${title.slice(0, 16)}」`,
+        res.undo_token
+      );
+    },
+    [demoMode, pushToast, pushUndoToken, todayHub?.selected_date, todayHub?.voice_captured_cards]
+  );
+
+  const handleBatchDismissNotices = useCallback(
+    async (noticeKeys: string[]) => {
+      if (!noticeKeys.length) return;
+      if (demoMode) {
+        const keySet = new Set(noticeKeys);
+        setTodayHub((prev) =>
+          prev
+            ? {
+                ...prev,
+                voice_captured_cards: prev.voice_captured_cards.filter(
+                  (c) => !c.notice_key || !keySet.has(c.notice_key)
+                ),
+              }
+            : prev
+        );
+        pushToast(`已批量忽略 ${noticeKeys.length} 条课堂提醒（演示预览）`);
+        return;
+      }
+      const res = await apiFetch<{
+        ok: boolean;
+        dismissed_count: number;
+        undo_token?: string;
+        today_hub: TodayHubPayload;
+      }>('/api/personal/voice-card/batch-dismiss', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          notice_keys: noticeKeys,
+          selected_date: todayHub?.selected_date || '',
+        }),
+      });
+      setTodayHub(res.today_hub);
+      pushUndoToken(`已批量忽略 ${res.dismissed_count} 条课堂通知`, res.undo_token);
+    },
+    [demoMode, pushToast, pushUndoToken, todayHub?.selected_date]
+  );
+
   const workspaceViewKey = viewingChangelog
     ? 'changelog'
     : viewingNowHub
     ? 'now_hub'
+    : appModule === 'todos'
+    ? 'todos_hub'
     : appModule === 'fde'
     ? 'fde_hub'
     : viewingVocabBook
@@ -1227,6 +1584,7 @@ const DayTraceStudio: React.FC = () => {
   const isReadingWorkspace =
     !viewingNowHub &&
     !viewingChangelog &&
+    appModule !== 'todos' &&
     appModule !== 'fde' &&
     !viewingVocabBook &&
     !viewingStudyHub &&
@@ -1312,13 +1670,13 @@ const DayTraceStudio: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  setImportDefaultTrack(appModule === 'study' ? 'study' : 'general');
+                  setImportDefaultTrack(appModule === 'study' ? 'both' : 'general');
                   setImportDefaultSubject('');
                   setImportDefaultTemplate('');
                   setImportOpen(true);
                   closeMobileDrawer();
                 }}
-                title={appModule === 'study' ? '导入课程录音' : '导入录音'}
+                title={appModule === 'study' ? '导入课程录音（纪要+讲义双产出）' : '导入录音'}
                 aria-label={appModule === 'study' ? '导入课程录音' : '导入录音'}
                 className="btn-icon"
               >
@@ -1335,7 +1693,7 @@ const DayTraceStudio: React.FC = () => {
             </div>
           </div>
 
-          {/* 四主模块：macOS Sequoia 设置风圆角彩标 + 悬浮玻璃选中态 */}
+          {/* 五主模块：macOS Sequoia 设置风圆角彩标 + 悬浮玻璃选中态 */}
           <nav className="px-2.5 pt-1.5 pb-1.5 space-y-0.5 shrink-0" aria-label="模块">
             {[
               {
@@ -1347,6 +1705,22 @@ const DayTraceStudio: React.FC = () => {
                 onSelect: () => {
                   setAppModule('now');
                   setViewingNowHub(true);
+                  setViewingChangelog(false);
+                  setViewingStudyHub(false);
+                  setViewingVocabBook(false);
+                  setActiveDay(null);
+                  closeMobileDrawer();
+                },
+              },
+              {
+                id: 'todos' as const,
+                label: '待办事项',
+                Icon: ModuleTodoIcon,
+                tone: '#EA580C',
+                badge: pendingTodoBadgeCount > 0 ? pendingTodoBadgeCount : undefined,
+                onSelect: () => {
+                  setAppModule('todos');
+                  setViewingNowHub(false);
                   setViewingChangelog(false);
                   setViewingStudyHub(false);
                   setViewingVocabBook(false);
@@ -1514,26 +1888,60 @@ const DayTraceStudio: React.FC = () => {
                         最近
                       </div>
                       <div className="space-y-0.5 mt-0.5">
-                        {sessions.slice(0, 6).map((s) => (
-                          <button
-                            key={s.id}
-                            type="button"
-                            onClick={() => {
-                              setAppModule(s.analysis_track === 'study' ? 'study' : 'general');
-                              loadSession(s.id);
-                            }}
-                            className="w-full text-left rounded-lg px-2.5 h-8 flex items-center justify-between gap-2 text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
-                            title={`${s.analysis_track === 'study' ? s.subject_name || '学习' : s.record_date} · ${s.title}`}
-                          >
-                            <span className="min-w-0 truncate text-[13px]">{s.title}</span>
-                            <span className="shrink-0 font-mono-tabular text-[12px] text-[var(--ink-tertiary)]">
-                              {formatDurationClock(s.speech_duration_ms || s.duration_ms)}
-                            </span>
-                          </button>
-                        ))}
+                        {sessions.slice(0, 6).map((s) => {
+                          const isStudyS = Boolean(s.subject_name) || s.analysis_track === 'study';
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => {
+                                setAppModule(isStudyS ? 'study' : 'general');
+                                if (isStudyS && s.subject_name) setActiveStudySubject(s.subject_name);
+                                loadSession(s.id);
+                              }}
+                              className="w-full text-left rounded-lg px-2.5 h-8 flex items-center justify-between gap-2 text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+                              title={`${isStudyS ? s.subject_name || '学习' : s.record_date} · ${s.title}`}
+                            >
+                              <span className="min-w-0 truncate text-[13px]">{s.title}</span>
+                              <span className="shrink-0 font-mono-tabular text-[12px] text-[var(--ink-tertiary)]">
+                                {formatDurationClock(s.speech_duration_ms || s.duration_ms)}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
+                </>
+              ) : appModule === 'todos' ? (
+                <>
+                  <div className="px-2.5 pt-5 pb-1 dt-eyebrow">待办统计</div>
+                  <div className="px-2.5 space-y-1 text-[12.5px] text-[var(--ink-secondary)]">
+                    <div className="flex items-center justify-between py-1">
+                      <span>进行中待办</span>
+                      <span className="font-mono-tabular text-[var(--ink-primary)] font-semibold">
+                        {(todayHub?.inbox_items || []).filter((i) => i.status === 'pending').length}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1">
+                      <span>录音待确认提醒</span>
+                      <span className="font-mono-tabular text-[var(--accent-ink)] font-semibold">
+                        {(todayHub?.voice_captured_cards || []).length}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1">
+                      <span>已完成待归档</span>
+                      <span className="font-mono-tabular text-[var(--ink-tertiary)]">
+                        {(todayHub?.inbox_items || []).filter((i) => i.status === 'done').length}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1">
+                      <span>已归档历史库</span>
+                      <span className="font-mono-tabular text-[var(--ink-tertiary)]">
+                        {(todayHub?.archived_inbox_items || []).length}
+                      </span>
+                    </div>
+                  </div>
                 </>
               ) : appModule === 'fde' ? (
                 <div className="space-y-1">
@@ -2044,6 +2452,7 @@ const DayTraceStudio: React.FC = () => {
         {/* Single-Row Compact Frosted Sub-Header (Zoom-Safe min-h-11) */}
         {(viewingNowHub ||
           viewingChangelog ||
+          appModule === 'todos' ||
           appModule === 'fde' ||
           viewingVocabBook ||
           viewingStudyHub ||
@@ -2066,7 +2475,11 @@ const DayTraceStudio: React.FC = () => {
                   <span className="font-medium text-[var(--ink-primary)]">开发日志</span>
                   <span className="font-mono-tabular text-[var(--ink-tertiary)]">{appVersion}</span>
                 </div>
-              ) : viewingNowHub ? null : appModule === 'fde' ? (
+              ) : viewingNowHub ? null : appModule === 'todos' ? (
+                <div className="flex items-center gap-1.5 truncate">
+                  <span className="font-medium text-[var(--ink-primary)]">待办事项</span>
+                </div>
+              ) : appModule === 'fde' ? (
                 <div className="flex items-center gap-1.5 truncate">
                   <span className="text-[var(--ink-tertiary)]">人物与拓展</span>
                   <span className="text-[var(--ink-4)]">/</span>
@@ -2161,7 +2574,7 @@ const DayTraceStudio: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  setImportDefaultTrack(appModule === 'study' ? 'study' : 'general');
+                  setImportDefaultTrack(appModule === 'study' ? 'both' : 'general');
                   setImportDefaultSubject('');
                   setImportDefaultTemplate('');
                   setImportOpen(true);
@@ -2341,132 +2754,15 @@ const DayTraceStudio: React.FC = () => {
                     : `已撤回 ${recordDate.slice(5)} 健身打卡`
                 );
               }}
-              onAddTodo={async (title) => {
-                if (demoMode) {
-                  setTodayHub((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          inbox_items: [
-                            {
-                              id: Date.now(),
-                              title,
-                              bucket: 'personal_todo',
-                              status: 'pending',
-                              priority: 'normal',
-                              note: '',
-                              source_session_id: '',
-                              source_seg_id: 0,
-                              created_at: new Date().toISOString(),
-                              updated_at: new Date().toISOString(),
-                            },
-                            ...prev.inbox_items,
-                          ],
-                        }
-                      : prev
-                  );
-                  pushToast('已新增待办（演示预览）');
-                  return;
-                }
-                const res = await apiFetch<{ inbox_items: InboxItem[] }>('/api/personal/inbox', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ title, bucket: 'personal_todo' }),
-                });
-                setTodayHub((prev) => (prev ? { ...prev, inbox_items: res.inbox_items } : prev));
-              }}
-              onEditTodo={async (item, nextTitle, nextNote) => {
-                if (demoMode) {
-                  setTodayHub((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          inbox_items: prev.inbox_items.map((it) =>
-                            it.id === item.id ? { ...it, title: nextTitle, note: nextNote } : it
-                          ),
-                        }
-                      : prev
-                  );
-                  pushToast('已修改待办内容（演示预览）');
-                  return;
-                }
-                const res = await apiFetch<{ inbox_items: InboxItem[] }>(`/api/personal/inbox/${item.id}`, {
-                  method: 'PATCH',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ title: nextTitle, note: nextNote }),
-                });
-                setTodayHub((prev) => (prev ? { ...prev, inbox_items: res.inbox_items } : prev));
-                pushToast('已保存待办修改');
-              }}
-              onToggleTodoDone={async (item) => {
-                const nxt = item.status === 'done' ? 'pending' : 'done';
-                if (demoMode) {
-                  setTodayHub((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          inbox_items: prev.inbox_items.map((it) =>
-                            it.id === item.id ? { ...it, status: nxt } : it
-                          ),
-                        }
-                      : prev
-                  );
-                  return;
-                }
-                const res = await apiFetch<{ inbox_items: InboxItem[] }>(`/api/personal/inbox/${item.id}`, {
-                  method: 'PATCH',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ status: nxt }),
-                });
-                setTodayHub((prev) => (prev ? { ...prev, inbox_items: res.inbox_items } : prev));
-              }}
-              onDeleteTodo={async (item) => {
-                if (demoMode) {
-                  setTodayHub((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          inbox_items: prev.inbox_items.filter((it) => it.id !== item.id),
-                        }
-                      : prev
-                  );
-                  pushToast(`已移除待办「${item.title.slice(0, 16)}」（演示预览）`);
-                  return;
-                }
-                const res = await apiFetch<{ inbox_items: InboxItem[]; undo_token?: string }>(
-                  `/api/personal/inbox/${item.id}`,
-                  { method: 'DELETE' }
-                );
-                setTodayHub((prev) => (prev ? { ...prev, inbox_items: res.inbox_items } : prev));
-                pushUndoToken(`已移除待办「${item.title.slice(0, 16)}」`, res.undo_token);
-              }}
-              onArchiveDoneTodos={async (writeFlow) => {
-                if (demoMode) {
-                  setTodayHub((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          inbox_items: prev.inbox_items.filter((it) => it.status !== 'done'),
-                        }
-                      : prev
-                  );
-                  pushToast('已清理已完成待办（演示预览）');
-                  return;
-                }
-                const res = await apiFetch<{
-                  archived_count: number;
-                  today_hub: TodayHubPayload;
-                  undo_token?: string | null;
-                }>('/api/personal/inbox/archive-done', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ write_flow_log: writeFlow }),
-                });
-                if (res.today_hub) setTodayHub(res.today_hub);
-                pushUndoToken(`已清理归档 ${res.archived_count} 条已完成待办`, res.undo_token);
-              }}
+              onAddTodo={(title) => handleAddTodoItem(title)}
+              onEditTodo={(item, nextTitle, nextNote) => handleEditTodoItem(item, nextTitle, nextNote)}
+              onToggleTodoDone={(item) =>
+                handlePatchTodoStatus(item, item.status === 'done' ? 'pending' : 'done')
+              }
+              onDeleteTodo={handleDeleteTodoItem}
+              onArchiveDoneTodos={handleArchiveDoneTodos}
               onOpenClassImport={(cls: ScheduledClassItem) => {
-                setImportDefaultTrack('study');
+                setImportDefaultTrack('both');
                 setImportDefaultSubject(cls.subject_name);
                 setImportDefaultTemplate(cls.recommended_template);
                 setImportOpen(true);
@@ -2495,111 +2791,32 @@ const DayTraceStudio: React.FC = () => {
                 setViewingVocabBook(false);
                 setActiveDay(null);
               }}
-              onOpenSession={async (sid, seekMs, wallTimeHint) => {
-                const hit = sessions.find((s) => s.id === sid);
-                setAppModule(hit?.analysis_track === 'study' ? 'study' : 'general');
-                await loadSession(sid);
-                const cached = sessionCacheRef.current.get(sid);
-                const wallHit = wallTimeHint
-                  ? cached?.segments.find((g) => g.wall_start === wallTimeHint)
-                  : undefined;
-                const parsedMs = seekMs ?? parseRelTimeToMs(wallTimeHint);
-                if (wallHit) {
-                  setJumpTarget({ segId: wallHit.id, startMs: wallHit.start_ms, nonce: Date.now() });
-                } else if (parsedMs != null && cached?.segments.length) {
-                  const segHit = cached.segments.find((g) => g.end_ms >= parsedMs) || cached.segments[0];
-                  setJumpTarget({ segId: segHit.id, startMs: parsedMs, nonce: Date.now() });
-                }
+              onOpenTodosHub={() => {
+                setAppModule('todos');
+                setViewingNowHub(false);
+                setViewingChangelog(false);
+                setViewingStudyHub(false);
+                setViewingVocabBook(false);
+                setActiveDay(null);
               }}
-              onTriageVoiceCard={async (cardId, title, action, bucket = 'personal_todo', noticeKey) => {
-                if (demoMode) {
-                  setTodayHub((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          inbox_items:
-                            action === 'to_inbox'
-                              ? [
-                                  {
-                                    id: Date.now(),
-                                    title,
-                                    bucket: bucket as InboxItem['bucket'],
-                                    status: 'pending' as const,
-                                    priority: 'normal',
-                                    note: '',
-                                    source_session_id: '',
-                                    source_seg_id: 0,
-                                    created_at: new Date().toISOString(),
-                                    updated_at: new Date().toISOString(),
-                                  },
-                                  ...prev.inbox_items,
-                                ]
-                              : prev.inbox_items,
-                          voice_captured_cards: prev.voice_captured_cards.filter((c) =>
-                            noticeKey ? c.notice_key !== noticeKey : c.id !== cardId
-                          ),
-                        }
-                      : prev
-                  );
-                  pushToast(action === 'to_inbox' ? `已加入待办：「${title.slice(0, 16)}」` : '已忽略该提醒');
-                  return;
-                }
-                const res = await apiFetch<{
-                  ok: boolean;
-                  undo_token?: string;
-                  today_hub: TodayHubPayload;
-                }>(`/api/personal/voice-card/${cardId}/triage`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    action,
-                    bucket,
-                    selected_date: todayHub?.selected_date || '',
-                    notice_key: noticeKey || '',
-                    title,
-                  }),
-                });
-                setTodayHub(res.today_hub);
-                pushUndoToken(
-                  action === 'to_inbox'
-                    ? `已加入待办：「${title.slice(0, 16)}」`
-                    : `已忽略提醒：「${title.slice(0, 16)}」`,
-                  res.undo_token
-                );
-              }}
-              onBatchDismissNotices={async (noticeKeys) => {
-                if (!noticeKeys.length) return;
-                if (demoMode) {
-                  const keySet = new Set(noticeKeys);
-                  setTodayHub((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          voice_captured_cards: prev.voice_captured_cards.filter(
-                            (c) => !c.notice_key || !keySet.has(c.notice_key)
-                          ),
-                        }
-                      : prev
-                  );
-                  pushToast(`已批量忽略 ${noticeKeys.length} 条课堂提醒（演示预览）`);
-                  return;
-                }
-                const res = await apiFetch<{
-                  ok: boolean;
-                  dismissed_count: number;
-                  undo_token?: string;
-                  today_hub: TodayHubPayload;
-                }>('/api/personal/voice-card/batch-dismiss', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    notice_keys: noticeKeys,
-                    selected_date: todayHub?.selected_date || '',
-                  }),
-                });
-                setTodayHub(res.today_hub);
-                pushUndoToken(`已批量忽略 ${res.dismissed_count} 条课堂通知`, res.undo_token);
-              }}
+              onOpenSession={handleOpenSessionWithJump}
+              onTriageVoiceCard={handleTriageVoiceCard}
+              onBatchDismissNotices={handleBatchDismissNotices}
+            />
+          </div>
+        ) : appModule === 'todos' ? (
+          <div className="flex-1 overflow-y-auto thin-scroll">
+            <TodosHubView
+              hub={todayHub}
+              demoMode={demoMode}
+              onAddTodo={handleAddTodoItem}
+              onEditTodo={handleEditTodoItem}
+              onToggleTodoState={handlePatchTodoStatus}
+              onDeleteTodo={handleDeleteTodoItem}
+              onArchiveDoneTodos={handleArchiveDoneTodos}
+              onOpenSession={handleOpenSessionWithJump}
+              onTriageVoiceCard={handleTriageVoiceCard}
+              onBatchDismissNotices={handleBatchDismissNotices}
             />
           </div>
         ) : appModule === 'fde' ? (
@@ -2958,7 +3175,7 @@ const DayTraceStudio: React.FC = () => {
                 pushToast(`已更新《${subjName}》外部资料索引`);
               }}
               onOpenImportStudy={(presetSubj, presetTpl) => {
-                setImportDefaultTrack('study');
+                setImportDefaultTrack('both');
                 setImportDefaultSubject(presetSubj ?? activeStudySubject);
                 setImportDefaultTemplate(presetTpl ?? '');
                 setImportOpen(true);
@@ -3641,6 +3858,24 @@ const DayTraceStudio: React.FC = () => {
         <button
           type="button"
           onClick={() => {
+            setAppModule('todos');
+            setViewingNowHub(false);
+            setViewingChangelog(false);
+            setViewingStudyHub(false);
+            setViewingVocabBook(false);
+            setActiveDay(null);
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
+            appModule === 'todos' && !viewingChangelog ? 'text-[var(--accent)]' : 'text-[var(--ink-tertiary)]'
+          }`}
+        >
+          <ModuleTodoIcon active={appModule === 'todos' && !viewingChangelog} className="w-[18px] h-[18px]" />
+          <span>待办</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
             setAppModule('general');
             setViewingNowHub(false);
             setViewingChangelog(false);
@@ -3693,23 +3928,6 @@ const DayTraceStudio: React.FC = () => {
         >
           <ModuleExtendIcon active={appModule === 'fde' && !viewingChangelog} className="w-[18px] h-[18px]" />
           <span>人物拓展</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setViewingChangelog(true);
-            setViewingNowHub(false);
-            setViewingStudyHub(false);
-            setViewingVocabBook(false);
-            setActiveDay(null);
-          }}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
-            viewingChangelog ? 'text-[var(--accent)]' : 'text-[var(--ink-tertiary)]'
-          }`}
-        >
-          <History className="w-4.5 h-4.5" />
-          <span>日志</span>
         </button>
       </nav>
 

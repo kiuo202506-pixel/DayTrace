@@ -1307,6 +1307,47 @@ def synthesize_subject_cram_sheet(
 
 
 # ---------- External Agent Pending Stub, Subject Reference Folder Indexer & Lesson Plan Exporter ----------
+def init_pending_agent_general_notes(db: Database, session_id: str) -> Optional[Dict[str, Any]]:
+    """Initialize a clean pending `structured_notes` shell when `skip_llm=True` so DeepSeek is never called."""
+    sess = db.get_session_detail(session_id)
+    if not sess:
+        return None
+    existing_gen = sess.get("structured_notes") or {}
+    if existing_gen.get("overview"):
+        return existing_gen
+    segments = sess.get("segments") or []
+    total_end_ms = max((int(s["end_ms"]) for s in segments), default=int(sess.get("duration_ms") or 0))
+    preview_txt = " ".join((s.get("text") or "") for s in segments[:6])[:160]
+    ts = now_iso()
+    pending_gen = {
+        "auto_title": sess.get("title") or "待精修记录",
+        "overview": (
+            f"已完成本地 GPU 转写与声纹分轨（共 {len(segments)} 句，时长 {_fmt_rel_hms(total_end_ms)}）。"
+            "默认交由外部高阶 Agent（如 Antigravity）结合个人主线与上下文精修纪要、大纲与待办。"
+        ),
+        "key_takeaways": [],
+        "outline_sections": [],
+        "todos": [],
+        "chapters": [
+            {
+                "start_ms": int(segments[0]["start_ms"]) if segments else 0,
+                "time_label": _fmt_rel_hms(int(segments[0]["start_ms"]) if segments else 0),
+                "title": "原声开场锚点",
+                "summary": preview_txt,
+            }
+        ]
+        if segments
+        else [],
+        "updated_at": ts,
+    }
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE sessions SET structured_notes_json=?, updated_at=? WHERE id=?",
+            (json.dumps(pending_gen, ensure_ascii=False), ts, session_id),
+        )
+    return pending_gen
+
+
 def init_pending_agent_study_notes(
     db: Database,
     session_id: str,
@@ -1316,8 +1357,8 @@ def init_pending_agent_study_notes(
 ) -> Optional[Dict[str, Any]]:
     """
     When `skip_llm=True` (Default External Agent Takeover mode), initialize a clean pending `study_notes`
-    shell so newly transcribed classroom recordings immediately appear under their subject in `StudyHub`
-    without invoking DeepSeek.
+    (and `structured_notes` when `analysis_track == 'both'`) shell so newly transcribed classroom recordings
+    immediately appear under their subject in `StudyHub` with both tabs ready without invoking DeepSeek.
     """
     sess = db.get_session_detail(session_id)
     if not sess:
@@ -1359,7 +1400,7 @@ def init_pending_agent_study_notes(
         "lecture_title": sess.get("title") or f"{final_subj} 课堂实录",
         "one_line_takeaway": (
             f"已完成本地 GPU 转写与分轨（共 {len(segments)} 句，时长 {_fmt_rel_hms(total_end_ms)}）{ref_hint}。"
-            "默认交由外部高阶 Agent 结合跨日课程脉络与外部教材精修产出。"
+            "默认交由外部高阶 Agent 结合跨日课程脉络与外部教材同时精修「课堂纪要 + 学科讲义」。"
         ),
         "exam_signals": [],
         "formulas_and_theorems": [],
@@ -1393,6 +1434,8 @@ def init_pending_agent_study_notes(
                 session_id,
             ),
         )
+    if (sess.get("analysis_track") or "general") == "both":
+        init_pending_agent_general_notes(db, session_id)
     return pending_notes
 
 

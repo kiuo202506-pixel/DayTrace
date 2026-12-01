@@ -65,8 +65,10 @@ export interface StructuredChapter {
 }
 
 export interface StructuredNotes {
+  scene_label?: string;
   auto_title?: string;
   overview?: string;
+  key_takeaways?: string[];
   outline_sections?: StructuredOutlineSection[];
   todos?: {
     task: string;
@@ -74,6 +76,8 @@ export interface StructuredNotes {
     time_label?: string;
   }[];
   chapters?: StructuredChapter[];
+  quality_audit?: StudyQualityAudit;
+  updated_at?: string;
 }
 
 export type AnalysisTrack = 'general' | 'study' | 'both';
@@ -720,6 +724,17 @@ export interface DayScheduleInfo {
   fragment_hours: number;
 }
 
+export interface InboxContextLine {
+  seg_id: number;
+  speaker_name: string;
+  time_label: string;
+  wall_start: string;
+  start_ms: number;
+  clip_rel_path: string;
+  text: string;
+  is_anchor: boolean;
+}
+
 export interface InboxItem {
   id: number;
   bucket: 'class_committee' | 'pain_point' | 'personal_todo' | 'agent_task' | 'waiting_external' | string;
@@ -729,6 +744,15 @@ export interface InboxItem {
   priority: string;
   source_session_id: string;
   source_seg_id: number;
+  source_start_ms?: number;
+  source_time_label?: string;
+  source_quote?: string;
+  source_title?: string;
+  source_subject?: string;
+  source_date?: string;
+  source_track?: string;
+  source_context_lines?: InboxContextLine[];
+  archived_at?: string;
   created_at: string;
   updated_at: string;
 }
@@ -777,13 +801,16 @@ export interface TodayHubPayload {
     stop_if: string;
   }[];
   inbox_items: InboxItem[];
+  archived_inbox_items?: InboxItem[];
   voice_captured_cards: {
     id: number;
     notice_key?: string;
     source_kind?: 'classroom' | 'voice' | string;
     subject_name?: string;
+    seg_id?: number;
     start_ms?: number;
     deadline?: string;
+    evidence_quote?: string;
     session_id: string;
     category: string;
     title: string;

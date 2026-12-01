@@ -47,6 +47,7 @@ from .study_hub import (
     extract_courseware_terms,
     index_subject_resource_folders,
     ingest_session_board_media,
+    init_pending_agent_general_notes,
     init_pending_agent_study_notes,
     run_session_study_postprocess,
     switch_session_study_version,
@@ -302,6 +303,12 @@ class InboxCreateRequest(BaseModel):
     bucket: str = "personal_todo"
     note: str = ""
     priority: str = "normal"
+    source_session_id: str = ""
+    source_seg_id: int = 0
+    source_start_ms: int = 0
+    source_time_label: str = ""
+    source_quote: str = ""
+    source_title: str = ""
 
 
 class InboxPatchRequest(BaseModel):
@@ -309,6 +316,7 @@ class InboxPatchRequest(BaseModel):
     bucket: Optional[str] = None
     title: Optional[str] = None
     note: Optional[str] = None
+    priority: Optional[str] = None
 
 
 class InboxArchiveRequest(BaseModel):
@@ -321,6 +329,12 @@ class VoiceCardTriageRequest(BaseModel):
     selected_date: str = ""
     notice_key: str = ""
     title: str = ""
+    source_session_id: str = ""
+    source_seg_id: int = 0
+    source_start_ms: int = 0
+    source_time_label: str = ""
+    source_quote: str = ""
+    source_title: str = ""
 
 
 class BatchDismissNoticesRequest(BaseModel):
@@ -756,8 +770,10 @@ def ingest_audio_files_pipeline(
                 subject_override=subject_name.strip(),
                 template_override=subject_template.strip(),
             )
+        if norm_track in ("general", "both"):
+            init_pending_agent_general_notes(DB, session_id)
         if progress_cb:
-            progress_cb("3/3 已完成本地 GPU 转写与声纹分轨（默认交由外部 Agent 精修产出）", 96)
+            progress_cb("3/3 已完成本地 GPU 转写与声纹分轨（默认交由外部 Agent 精修双产出）", 96)
     else:
         if asr_engine in ("qwen3_asr", "glm_asr") or mode == "classroom" or norm_track in ("study", "both"):
             run_llm_asr_rescoring(DB, session_id, CFG, force=True)
@@ -2725,54 +2741,102 @@ def api_toggle_flexible_block(req: FlexibleBlockToggleRequest) -> Dict[str, Any]
 
 
 @app.get("/api/personal/inbox")
-def api_list_inbox(bucket: str = "", demo: int = 0) -> Dict[str, Any]:
+def api_list_inbox(bucket: str = "", include_archived: int = 0, demo: int = 0) -> Dict[str, Any]:
     if demo == 1:
         boot = build_demo_bootstrap_payload(CFG, CURRENT_VERSION)
-        items = (boot.get("today_hub") or {}).get("inbox_items") or []
-        return {"inbox_items": items}
-    return {"inbox_items": DB.list_inbox_items(bucket=bucket)}
+        th = boot.get("today_hub") or {}
+        return {
+            "inbox_items": th.get("inbox_items") or [],
+            "archived_inbox_items": th.get("archived_inbox_items") or [],
+        }
+    return {
+        "inbox_items": DB.list_inbox_items(bucket=bucket, include_archived=bool(include_archived)),
+        "archived_inbox_items": DB.list_archived_inbox_items(),
+    }
 
 
 @app.post("/api/personal/inbox")
 def api_create_inbox(req: InboxCreateRequest) -> Dict[str, Any]:
     try:
-        items = DB.add_inbox_item(title=req.title, bucket=req.bucket, note=req.note, priority=req.priority)
+        items = DB.add_inbox_item(
+            title=req.title,
+            bucket=req.bucket,
+            note=req.note,
+            priority=req.priority,
+            source_session_id=req.source_session_id,
+            source_seg_id=req.source_seg_id,
+            source_start_ms=req.source_start_ms,
+            source_time_label=req.source_time_label,
+            source_quote=req.source_quote,
+            source_title=req.source_title,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return {"inbox_items": items}
+    return {"inbox_items": items, "archived_inbox_items": DB.list_archived_inbox_items()}
 
 
 @app.patch("/api/personal/inbox/{item_id}")
 def api_patch_inbox(item_id: int, req: InboxPatchRequest) -> Dict[str, Any]:
-    items = DB.update_inbox_item(item_id, status=req.status, bucket=req.bucket, title=req.title, note=req.note)
-    return {"inbox_items": items}
+    items = DB.update_inbox_item(
+        item_id,
+        status=req.status,
+        bucket=req.bucket,
+        title=req.title,
+        note=req.note,
+        priority=req.priority,
+    )
+    return {"inbox_items": items, "archived_inbox_items": DB.list_archived_inbox_items()}
 
 
 @app.delete("/api/personal/inbox/{item_id}")
 def api_delete_inbox(item_id: int) -> Dict[str, Any]:
     undo_token = UNDO.snapshot_delete_inbox(item_id)
     items = DB.delete_inbox_item(item_id)
-    return {"inbox_items": items, "undo_token": undo_token}
+    return {
+        "inbox_items": items,
+        "archived_inbox_items": DB.list_archived_inbox_items(),
+        "undo_token": undo_token,
+    }
 
 
 @app.post("/api/personal/inbox/archive-done")
 def api_archive_done_inbox(req: InboxArchiveRequest) -> Dict[str, Any]:
-    done_rows = [r for r in DB.list_inbox_items() if r["status"] == "done"]
+    with DB.connect() as conn:
+        done_rows = [dict(r) for r in conn.execute("SELECT * FROM personal_inbox WHERE status = 'done'").fetchall()]
     if not done_rows:
-        return {"archived_count": 0, "inbox_items": DB.list_inbox_items(), "undo_token": None}
-    for r in done_rows:
-        DB.update_inbox_item(r["id"], status="archived")
-    undo_token = None
+        return {
+            "archived_count": 0,
+            "inbox_items": DB.list_inbox_items(),
+            "archived_inbox_items": DB.list_archived_inbox_items(),
+            "undo_token": None,
+        }
+
+    ctx_cfg = CFG.get("context_plugins") or {}
+    focus_p: Optional[Path] = None
     if req.write_flow_log:
-        summary_txt = "清掉暂存事项：" + "；".join(r["title"] for r in done_rows[:6])
         try:
-            undo_token = append_flow_log_minimal(DB, UNDO, CFG.get("context_plugins") or {}, summary_txt)
+            cand_p = resolve_personal_paths(ctx_cfg).get("focus_md")
+            if cand_p and cand_p.is_file():
+                focus_p = cand_p
         except Exception:
-            undo_token = None
+            focus_p = None
+
+    undo_token = UNDO.snapshot_archive_inbox(done_rows, file_path=focus_p)
+    for r in done_rows:
+        DB.update_inbox_item(int(r["id"]), status="archived")
+
+    if req.write_flow_log:
+        summary_txt = "清掉暂存事项：" + "；".join(str(r["title"]) for r in done_rows[:6])
+        try:
+            append_flow_log_minimal(DB, None, ctx_cfg, summary_txt)
+        except Exception:
+            pass
+
     return {
         "archived_count": len(done_rows),
         "inbox_items": DB.list_inbox_items(),
-        "today_hub": build_today_hub_payload(DB, CFG.get("context_plugins") or {}, full_cfg=CFG),
+        "archived_inbox_items": DB.list_archived_inbox_items(),
+        "today_hub": build_today_hub_payload(DB, ctx_cfg, full_cfg=CFG),
         "undo_token": undo_token,
     }
 
@@ -2789,6 +2853,12 @@ def api_triage_voice_card(card_id: int, req: VoiceCardTriageRequest) -> Dict[str
             notice_key=nkey,
             title=req.title.strip(),
             action=req.action,
+            source_session_id=req.source_session_id,
+            source_seg_id=req.source_seg_id,
+            source_start_ms=req.source_start_ms,
+            source_time_label=req.source_time_label,
+            source_quote=req.source_quote,
+            source_title=req.source_title,
         )
         if nkey:
             undo_token = UNDO.snapshot_class_notice_triage(sf, nkey, req.title.strip(), created_inbox_id=created_id)
@@ -2802,6 +2872,11 @@ def api_triage_voice_card(card_id: int, req: VoiceCardTriageRequest) -> Dict[str
 
     with DB.connect() as conn:
         row = conn.execute("SELECT * FROM insight_cards WHERE id = ?", (card_id,)).fetchone()
+        sess_row = (
+            conn.execute("SELECT title FROM sessions WHERE id = ?", (row["session_id"],)).fetchone()
+            if row
+            else None
+        )
     if not row:
         raise HTTPException(status_code=404, detail="找不到该语音待办卡片")
 
@@ -2813,6 +2888,9 @@ def api_triage_voice_card(card_id: int, req: VoiceCardTriageRequest) -> Dict[str
             bucket=bucket,
             note=row["body"] or "",
             source_session_id=row["session_id"],
+            source_time_label=row["wall_time"] or "",
+            source_quote=row["evidence_quote"] or row["body"] or "",
+            source_title=(sess_row["title"] if sess_row else ""),
         )
         if items:
             created_inbox_id = max(int(x["id"]) for x in items)

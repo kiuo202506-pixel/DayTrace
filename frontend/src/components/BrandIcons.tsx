@@ -107,6 +107,30 @@ export const ModuleTodayIcon: React.FC<ModuleIconProps> = ({ active = false, cla
   </svg>
 );
 
+/** 1b. 待办：圆角核对清单 + 对勾高亮章 */
+export const ModuleTodoIcon: React.FC<ModuleIconProps> = ({ active = false, className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className={`shrink-0 ${className}`}>
+    <rect
+      x="2.5"
+      y="2.6"
+      width="13"
+      height="12.8"
+      rx="3.2"
+      fill="currentColor"
+      fillOpacity={active ? 0.24 : 0.07}
+      stroke="currentColor"
+      strokeWidth="1.55"
+    />
+    <path
+      d="M5.7 9.1L7.85 11.25L12.35 6.55"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 /** 2. 复盘：双轨声学切片 + 游标轴 */
 export const ModuleReviewIcon: React.FC<ModuleIconProps> = ({ active = false, className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className={`shrink-0 ${className}`}>

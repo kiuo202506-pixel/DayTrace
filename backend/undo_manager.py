@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from .db import Database
+from .db import Database, now_iso
 
 UNDO_TTL_SECONDS = 900.0  # Keep undo snapshots & trashed session audio for 15 minutes
 
@@ -254,6 +254,34 @@ class UndoManager:
             "delete_inbox",
             f"已删除暂存项「{row['title'][:18]}」",
             {"item": dict(row)},
+        )
+
+    def snapshot_archive_inbox(
+        self,
+        done_rows: List[Dict[str, Any]],
+        file_path: Optional[Path] = None,
+    ) -> Optional[str]:
+        if not done_rows:
+            return None
+        import base64
+
+        row_snaps = [
+            {
+                "id": int(r["id"]),
+                "status": str(r.get("status") or "done"),
+                "archived_at": str(r.get("archived_at") or ""),
+                "updated_at": str(r.get("updated_at") or ""),
+            }
+            for r in done_rows
+        ]
+        payload: Dict[str, Any] = {"rows": row_snaps}
+        if file_path is not None and file_path.is_file():
+            payload["file_path"] = str(file_path)
+            payload["orig_b64"] = base64.b64encode(file_path.read_bytes()).decode("ascii")
+        return self._save_snapshot(
+            "archive_inbox",
+            f"已归档 {len(row_snaps)} 条已完成待办",
+            payload,
         )
 
     def snapshot_voice_card_triage(self, card_id: int, created_inbox_id: Optional[int] = None) -> Optional[str]:
@@ -518,6 +546,26 @@ class UndoManager:
                     f"INSERT OR REPLACE INTO personal_inbox ({','.join(icols)}) VALUES ({','.join('?' for _ in icols)})",
                     [it[c] for c in icols],
                 )
+
+        elif kind == "archive_inbox":
+            import base64
+
+            with self.db.connect() as conn:
+                for rs in payload.get("rows") or []:
+                    conn.execute(
+                        "UPDATE personal_inbox SET status = ?, archived_at = ?, updated_at = ? WHERE id = ?",
+                        (
+                            rs.get("status") or "done",
+                            rs.get("archived_at") or "",
+                            rs.get("updated_at") or now_iso(),
+                            int(rs["id"]),
+                        ),
+                    )
+                if payload.get("file_path") and payload.get("orig_b64"):
+                    fp = Path(payload["file_path"])
+                    if fp.parent.is_dir():
+                        fp.write_bytes(base64.b64decode(payload["orig_b64"]))
+                        conn.execute("DELETE FROM md_file_index WHERE file_path = ?", (str(fp),))
 
         elif kind == "voice_card_triage":
             with self.db.connect() as conn:
