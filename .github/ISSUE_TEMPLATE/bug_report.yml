@@ -1,0 +1,27 @@
+name: Bug Report
+description: 反馈功能异常、渲染错误或兼容性问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 现象描述
+      description: 简洁说明遇到了什么问题，以及预期应该怎样表现。
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 `http://127.0.0.1:8320/?demo=1`
+        2. 点击……
+        3. 出现……
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 运行环境
+      placeholder: "Windows 11 / macOS 15 / Ubuntu 24.04 · Python 3.11 · Chrome 134"

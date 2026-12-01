@@ -1,0 +1,42 @@
+name: DayTrace CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    name: Privacy Guard, Backend Smoke & Frontend Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run Privacy & Secret Guard
+        run: python scripts/privacy_guard.py
+
+      - name: Install Python dependencies & run backend smoke suite
+        run: |
+          pip install -r requirements.txt
+          python scripts/smoke_test.py
+
+      - name: Typecheck & build frontend SPA
+        working-directory: frontend
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build

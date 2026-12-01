@@ -1,0 +1,49 @@
+{
+  "app_name": "DayTrace · 昼迹",
+  "host": "127.0.0.1",
+  "port": 8320,
+  "data_dir": "./data",
+  "python_bin": "",
+  "private_plugins_dir": "",
+  "privacy_blocklist_path": "",
+  "engines": {
+    "ffmpeg_bin": "ffmpeg",
+    "ffprobe_bin": "ffprobe",
+    "funasr_python": "python",
+    "funasr_cache_dir": "./models/modelscope/iic",
+    "modelscope_root_dir": "./models/modelscope",
+    "qwen3_asr_python": "",
+    "qwen3_asr_model_dir": "./models/modelscope/Qwen/Qwen3-ASR-1.7B",
+    "qwen3_aligner_model_dir": "./models/modelscope/Qwen/Qwen3-ForcedAligner-0.6B",
+    "glm_asr_model_dir": "./models/modelscope/ZhipuAI/GLM-ASR-Nano-2512",
+    "firered_python": "",
+    "firered_repo_dir": "",
+    "torchaudio_cache_dir": "./models/torchaudio_cache",
+    "device": "cuda:0"
+  },
+  "voiceprint": {
+    "sv_model": "auto",
+    "auto_match_threshold": 0.50,
+    "suggest_threshold": 0.35,
+    "cluster_threshold": 0.45,
+    "negative_penalty_weight": 0.24,
+    "wearer_loudness_boost": 0.05,
+    "wearer_min_rms_db": -24.0
+  },
+  "llm": {
+    "env_file": "",
+    "protocol": "auto",
+    "api_key": "",
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-chat"
+  },
+  "context_plugins": {
+    "semester_start_monday": "2026-08-31",
+    "schedule_json_path": "./examples/demo_workspace/schedule_demo.json",
+    "focus_md_path": "./examples/demo_workspace/focus_demo.md",
+    "decisions_md_path": "./examples/demo_workspace/decisions_demo.md",
+    "people_md_path": "./examples/demo_workspace/people_demo.md",
+    "projects_md_path": "./examples/demo_workspace/projects_demo.md",
+    "course_subject_map": {}
+  }
+}

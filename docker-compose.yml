@@ -1,0 +1,13 @@
+services:
+  daytrace:
+    build: .
+    container_name: daytrace
+    ports:
+      - "127.0.0.1:8320:8320"
+    volumes:
+      - ./user_data:/app/data
+    environment:
+      - PYTHONUTF8=1
+      # Optional: set a fixed token when exposing beyond 127.0.0.1 (auto-generated in logs if left empty)
+      - DAYTRACE_API_TOKEN=${DAYTRACE_API_TOKEN:-}
+    restart: unless-stopped

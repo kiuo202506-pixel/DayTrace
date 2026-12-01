@@ -1,0 +1,15 @@
+{
+  "id": "extractor-tech-interview",
+  "name": "技术面与复盘提炼模板",
+  "version": "1.0.0",
+  "author": "DayTrace Community",
+  "kind": "extractor",
+  "icon": "Sparkles",
+  "badge": "提炼场景包",
+  "enabled_by_default": true,
+  "description": "为求职面试、答辩或项目评审录音自动提炼追问盲区、回答改进点与后续补充清单。",
+  "extractor_template": {
+    "name": "面试与答辩复盘",
+    "prompt_focus": "重点提取评委/面试官追问的技术细节盲区、当场未答透的问题及下次复盘改进动作。"
+  }
+}

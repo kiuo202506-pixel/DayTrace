@@ -1,0 +1,16 @@
+{
+  "id": "theme-warm-paper",
+  "name": "温润宣纸长文阅读皮肤",
+  "version": "1.0.0",
+  "author": "DayTrace Design",
+  "kind": "theme",
+  "icon": "Palette",
+  "badge": "外观主题包",
+  "enabled_by_default": false,
+  "description": "一键切换低蓝光米白纸感表面与琥珀铜强调色，适合期末连续数小时精读课堂公式讲义。",
+  "theme_preset": {
+    "accent": "#B45309",
+    "surface": "warm",
+    "radius": "rounded"
+  }
+}

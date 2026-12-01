@@ -1,0 +1,12 @@
+{
+  "id": "widget-esp32-dock",
+  "name": "ESP32 硬件底座状态卡",
+  "version": "1.0.0",
+  "author": "DayTrace Hardware Lab",
+  "kind": "widget",
+  "widget_id": "esp32_dock",
+  "icon": "Cpu",
+  "badge": "硬件联动",
+  "enabled_by_default": false,
+  "description": "监控 `/api/widget/summary` 与 `/api/hardware/*` 联调接口状态，方便 ESP32-S3 墨水屏底座与打标器开发验证。"
+}

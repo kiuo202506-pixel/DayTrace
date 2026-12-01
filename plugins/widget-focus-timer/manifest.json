@@ -1,0 +1,12 @@
+{
+  "id": "widget-focus-timer",
+  "name": "深度专注计时器",
+  "version": "1.0.0",
+  "author": "DayTrace Official",
+  "kind": "widget",
+  "widget_id": "focus_timer",
+  "icon": "Timer",
+  "badge": "首页小组件",
+  "enabled_by_default": false,
+  "description": "在「今日概览」右侧挂载 25 / 45 分钟极简番茄专注钟，无多余打扰提示。"
+}

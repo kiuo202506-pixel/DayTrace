@@ -1,0 +1,181 @@
+{
+  "periods": [
+    {
+      "period": 1,
+      "start": "08:30",
+      "end": "09:15"
+    },
+    {
+      "period": 2,
+      "start": "09:25",
+      "end": "10:10"
+    },
+    {
+      "period": 3,
+      "start": "10:25",
+      "end": "11:10"
+    },
+    {
+      "period": 4,
+      "start": "11:15",
+      "end": "12:00"
+    },
+    {
+      "period": 5,
+      "start": "14:30",
+      "end": "15:15"
+    },
+    {
+      "period": 6,
+      "start": "15:25",
+      "end": "16:10"
+    },
+    {
+      "period": 7,
+      "start": "16:25",
+      "end": "17:10"
+    },
+    {
+      "period": 8,
+      "start": "17:20",
+      "end": "18:05"
+    }
+  ],
+  "courses": [
+    {
+      "id": "DEMO01",
+      "name_zh": "高等工程力学（双语）",
+      "teacher": "Prof. Laurent",
+      "sessions": [
+        {
+          "day": "Mon",
+          "periods": [
+            3,
+            4,
+            5,
+            6
+          ],
+          "weeks": [
+            {
+              "start": 1,
+              "end": 18
+            }
+          ],
+          "room": "理工楼 B-302"
+        },
+        {
+          "day": "Wed",
+          "periods": [
+            3,
+            4
+          ],
+          "weeks": [
+            {
+              "start": 1,
+              "end": 18
+            }
+          ],
+          "room": "理工楼 B-302"
+        }
+      ]
+    },
+    {
+      "id": "DEMO02",
+      "name_zh": "嵌入式系统与 EDA 设计",
+      "teacher": "林教授",
+      "sessions": [
+        {
+          "day": "Tue",
+          "periods": [
+            3,
+            4
+          ],
+          "weeks": [
+            {
+              "start": 1,
+              "end": 18
+            }
+          ],
+          "room": "创新工坊 402"
+        },
+        {
+          "day": "Thu",
+          "periods": [
+            5,
+            6
+          ],
+          "weeks": [
+            {
+              "start": 1,
+              "end": 18
+            }
+          ],
+          "room": "创新工坊 402"
+        }
+      ]
+    },
+    {
+      "id": "DEMO03",
+      "name_zh": "大学英语精听与听说",
+      "teacher": "张老师",
+      "sessions": [
+        {
+          "day": "Fri",
+          "periods": [
+            3,
+            4
+          ],
+          "weeks": [
+            {
+              "start": 1,
+              "end": 18
+            }
+          ],
+          "room": "文科楼 A-205"
+        }
+      ]
+    },
+    {
+      "id": "DEMO04",
+      "name_zh": "形势与政策",
+      "teacher": "公共教研室",
+      "sessions": [
+        {
+          "day": "Mon",
+          "periods": [
+            1,
+            2
+          ],
+          "weeks": [
+            {
+              "start": 1,
+              "end": 18
+            }
+          ],
+          "room": "公共楼 105"
+        }
+      ]
+    },
+    {
+      "id": "DEMO05",
+      "name_zh": "体育专项",
+      "teacher": "体育部",
+      "sessions": [
+        {
+          "day": "Wed",
+          "periods": [
+            7,
+            8
+          ],
+          "weeks": [
+            {
+              "start": 1,
+              "end": 18
+            }
+          ],
+          "room": "东区运动场"
+        }
+      ]
+    }
+  ]
+}

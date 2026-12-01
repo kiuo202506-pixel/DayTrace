@@ -1,0 +1,35 @@
+# Ignored secrets, local configs & user data (NEVER copy into Docker image)
+config.local.json
+.mcp.json
+.env
+.env.*
+.privacy_blocklist.txt
+data/
+user_data/
+.runtime/
+models/
+plugins/*.local/
+_归档_*/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.ogg
+*.wav
+*.m4a
+*.mp3
+*.flac
+*.opus
+
+# VCS & build caches
+.git/
+.github/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+*.log

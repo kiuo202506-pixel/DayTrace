@@ -1,0 +1,12 @@
+{
+  "id": "widget-vocab-flash",
+  "name": "课堂生词速刷卡",
+  "version": "1.0.0",
+  "author": "DayTrace Official",
+  "kind": "widget",
+  "widget_id": "vocab_flash",
+  "icon": "BookMarked",
+  "badge": "首页小组件",
+  "enabled_by_default": false,
+  "description": "在「今日概览」看板挂载一张轻量生词闪卡，课间碎片 1 分钟直接点击翻转自测并跳转课堂原声。"
+}

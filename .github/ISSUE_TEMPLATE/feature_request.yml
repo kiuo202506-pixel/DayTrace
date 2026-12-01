@@ -1,0 +1,19 @@
+name: Feature / Mod Idea
+description: 提出新功能建议、学科模板或 Mod 小组件构想
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 你在课堂精学、日常复盘或访谈记录中遇到了什么不便？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 你希望交互流程或接口如何工作？是否适合做成 `plugins/` 下的独立 Mod？
+    validations:
+      required: true

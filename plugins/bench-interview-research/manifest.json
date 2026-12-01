@@ -1,0 +1,36 @@
+{
+  "id": "bench-interview-research",
+  "name": "用户访谈与需求核查台",
+  "version": "1.0.0",
+  "author": "DayTrace Official",
+  "kind": "bench",
+  "icon": "ClipboardCheck",
+  "badge": "拓展工作台",
+  "enabled_by_default": true,
+  "description": "第四格通用「其他」模板：将客户访谈、调研录音中的关键判断与历史记忆或外部脚本并排交叉核实。",
+  "bench_config": {
+    "tab_label": "访谈需求核查台",
+    "header_title": "用户访谈与业务调研核查台（通用拓展模板）",
+    "header_subtitle": "从调研/会议音轨中提取待验证假设，并与本地历史录音记忆或外部数据脚本交叉核对",
+    "external_link_label": "",
+    "external_link_url": "",
+    "search_title": "跨会话检索关键实体 / 需求原话",
+    "search_placeholder": "输入产品模块名、功能关键词或受访人关注点…",
+    "quick_tags": [
+      "核心痛点",
+      "交付周期",
+      "报价",
+      "权限",
+      "硬件接口"
+    ],
+    "known_entities": [
+      "痛点",
+      "需求",
+      "成本",
+      "周期",
+      "接口",
+      "测试"
+    ],
+    "domain_context": "产品需求调研或客户/专家访谈录音转写"
+  }
+}

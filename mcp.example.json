@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "daytrace": {
+      "command": "python",
+      "args": [
+        "./backend/dt_agent.py",
+        "--mcp"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}
