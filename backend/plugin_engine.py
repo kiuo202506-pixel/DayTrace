@@ -1081,8 +1081,8 @@ def build_demo_bootstrap_payload(cfg: Dict[str, Any], app_version: str) -> Dict[
             "focus_card": {
                 "exists": True,
                 "focus": {
-                    "doing": "DayTrace v1.0 开源发布准备 + ESP32-S3 桌面墨水屏底座 KiCad 原理图复核 + 工程力学第 14 周习题",
-                    "next_step": "体验分科目外部课件引证与靶向刷题；提交首版四层板 Gerber 打样",
+                    "doing": "DayTrace v1.1 连续超长页矢量讲义与抗串音声纹引擎升级 + ESP32-S3 桌面墨水屏底座 KiCad 原理图复核",
+                    "next_step": "导出第 3 讲单页全矢量超长讲义 PDF；提交首版四层板 Gerber 打样",
                     "deadlines": "工程力学随堂测验 **周三 10:25** | 嵌入式课程实验报告 **周日 22:00**",
                     "blocked": "待实测 0827 扁平震动马达在 3.3V LDO 下的瞬态电流余量",
                     "updated_at": today_iso,
@@ -1154,6 +1154,36 @@ def build_demo_bootstrap_payload(cfg: Dict[str, Any], app_version: str) -> Dict[
                             "start_ms": 2775000,
                             "clip_rel_path": "",
                             "text": "Wednesday morning we start with a 15-minute MCQ quiz on vector cross products and moment shifting. Bring paper and pen, no tablets.",
+                            "is_anchor": True,
+                        }
+                    ],
+                    "created_at": today_iso,
+                    "updated_at": today_iso,
+                },
+                {
+                    "id": -105,
+                    "title": "结合《高等工程力学》Ch.2 课件生成第 1–3 讲靶向刷题集与空白自测长 PDF",
+                    "bucket": "agent_task",
+                    "status": "pending",
+                    "priority": "high",
+                    "note": "语音口令「交给AI」自动入池 · 待外部高阶 Agent 调用 read_courseware 生成",
+                    "source_session_id": "demo_sess_mech_03",
+                    "source_seg_id": -104,
+                    "source_start_ms": 4910000,
+                    "source_time_label": "01:21:50",
+                    "source_title": "第3讲：刚体空间力矩、叉积运算与力螺旋简化",
+                    "source_subject": "高等工程力学",
+                    "source_date": today_iso,
+                    "source_quote": "交给AI，晚上结合工程力学第二章官方讲义和习题册，帮我整理一份带空白手算卷的考前刷题长 PDF。",
+                    "source_context_lines": [
+                        {
+                            "seg_id": -104,
+                            "speaker_name": "本人（佩戴者）",
+                            "time_label": "01:21:50",
+                            "wall_start": "11:46:50",
+                            "start_ms": 4910000,
+                            "clip_rel_path": "",
+                            "text": "交给AI，晚上结合工程力学第二章官方讲义和习题册，帮我整理一份带空白手算卷的考前刷题长 PDF。",
                             "is_anchor": True,
                         }
                     ],
@@ -1590,7 +1620,432 @@ def get_demo_session_detail(session_id: str) -> Dict[str, Any]:
             ],
         }
 
-    # Default: demo_sess_mech_03 (Bilingual Mechanics with KaTeX)
+    # Default: demo_sess_mech_03 (Flagship v3 Bilingual Mechanics Handout with Inline SVGs & Aligned KaTeX)
+    demo_svg_central_axis = (
+        '<svg viewBox="0 0 560 190" role="img" aria-label="中心轴垂足 Q0 与正交关系示意图" xmlns="http://www.w3.org/2000/svg">'
+        '<defs>'
+        '<marker id="arrB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/></marker>'
+        '<marker id="arrG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/></marker>'
+        '</defs>'
+        '<line x1="75" y1="119" x2="485" y2="37" stroke="#059669" stroke-width="2" stroke-dasharray="6 4"/>'
+        '<text x="454" y="27" text-anchor="middle" font-size="14" font-weight="700" fill="#059669">中心轴 (Δ)</text>'
+        '<circle cx="203" cy="161" r="4.5" fill="currentColor"/>'
+        '<text x="216" y="168" font-size="14" font-weight="600" fill="currentColor">原点 O</text>'
+        '<line x1="203" y1="161" x2="191.5" y2="103.5" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arrB)"/>'
+        '<text x="142" y="140" font-size="13.5" font-weight="600" fill="#1D4ED8">OQ₀ ⊥ R</text>'
+        '<path d="M 192.4 108 L 204.4 105.6 L 202 93.6" fill="none" stroke="currentColor" stroke-width="1.5"/>'
+        '<circle cx="190" cy="96" r="4.8" fill="#1D4ED8"/>'
+        '<text x="176" y="80" text-anchor="middle" font-size="14" font-weight="700" fill="#1D4ED8">垂足 Q₀</text>'
+        '<circle cx="320" cy="70" r="4.8" fill="#059669"/>'
+        '<text x="316" y="53" text-anchor="middle" font-size="14" font-weight="700" fill="#059669">Q(λ)</text>'
+        '<line x1="320" y1="70" x2="420" y2="50" stroke="#059669" stroke-width="2.8" marker-end="url(#arrG)"/>'
+        '<text x="378" y="84" text-anchor="middle" font-size="14" font-weight="600" fill="#059669">主矢方向 R</text>'
+        '</svg>'
+    )
+
+    demo_svg_couple_bar = (
+        '<svg viewBox="0 0 550 194" role="img" aria-label="对称三力杆与纯力偶受力对比示意图" xmlns="http://www.w3.org/2000/svg">'
+        '<defs>'
+        '<marker id="arrB2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/></marker>'
+        '<marker id="arrG2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/></marker>'
+        '<marker id="arrI2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor"/></marker>'
+        '</defs>'
+        '<line x1="272" y1="14" x2="272" y2="180" stroke="currentColor" stroke-opacity="0.32" stroke-dasharray="4 4"/>'
+        '<text x="136" y="26" text-anchor="middle" font-size="13.5" font-weight="700" fill="currentColor">情形甲｜对称三力杆</text>'
+        '<line x1="26" y1="104" x2="246" y2="104" stroke="currentColor" stroke-width="1.2" marker-end="url(#arrI2)"/>'
+        '<line x1="136" y1="166" x2="136" y2="40" stroke="currentColor" stroke-width="1.2" marker-end="url(#arrI2)"/>'
+        '<rect x="52" y="99" width="168" height="10" rx="3" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.3"/>'
+        '<text x="38" y="124" font-size="12.5" font-weight="600" fill="currentColor">A(-L)</text>'
+        '<text x="122" y="124" font-size="12.5" font-weight="600" fill="currentColor">O</text>'
+        '<text x="204" y="124" font-size="12.5" font-weight="600" fill="currentColor">B(+L)</text>'
+        '<line x1="52" y1="104" x2="52" y2="52" stroke="#1D4ED8" stroke-width="2.4" marker-end="url(#arrB2)"/>'
+        '<text x="52" y="45" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1D4ED8">+F y</text>'
+        '<line x1="220" y1="104" x2="220" y2="52" stroke="#1D4ED8" stroke-width="2.4" marker-end="url(#arrB2)"/>'
+        '<text x="220" y="45" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1D4ED8">+F y</text>'
+        '<line x1="136" y1="104" x2="136" y2="162" stroke="#059669" stroke-width="2.6" marker-end="url(#arrG2)"/>'
+        '<text x="166" y="160" font-size="12.5" font-weight="600" fill="#059669">-2F y</text>'
+        '<text x="136" y="182" text-anchor="middle" font-size="12.5" font-weight="600" fill="#059669">R = 0, M_O = 0 (静平衡)</text>'
+        '<text x="412" y="26" text-anchor="middle" font-size="13.5" font-weight="700" fill="currentColor">情形乙｜双手反向施力与换点 Q</text>'
+        '<line x1="298" y1="104" x2="520" y2="104" stroke="currentColor" stroke-width="1.2" marker-end="url(#arrI2)"/>'
+        '<line x1="410" y1="166" x2="410" y2="40" stroke="currentColor" stroke-width="1.2" marker-end="url(#arrI2)"/>'
+        '<rect x="326" y="99" width="168" height="10" rx="3" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.3"/>'
+        '<text x="310" y="92" font-size="12.5" font-weight="600" fill="currentColor">A(-L)</text>'
+        '<text x="396" y="124" font-size="12.5" font-weight="600" fill="currentColor">O</text>'
+        '<text x="476" y="124" font-size="12.5" font-weight="600" fill="currentColor">B(+L)</text>'
+        '<line x1="326" y1="104" x2="326" y2="154" stroke="#1D4ED8" stroke-width="2.4" marker-end="url(#arrB2)"/>'
+        '<text x="326" y="170" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1D4ED8">-F y</text>'
+        '<line x1="494" y1="104" x2="494" y2="52" stroke="#1D4ED8" stroke-width="2.4" marker-end="url(#arrB2)"/>'
+        '<text x="494" y="45" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1D4ED8">+F y</text>'
+        '<path d="M 428 88 A 22 22 0 1 0 392 88" fill="none" stroke="#059669" stroke-width="2.1" marker-end="url(#arrG2)"/>'
+        '<text x="410" y="74" text-anchor="middle" font-size="12" font-weight="600" fill="#059669">+2LF z</text>'
+        '<circle cx="456" cy="54" r="3.8" fill="#059669"/>'
+        '<text x="466" y="58" font-size="12.5" font-weight="600" fill="#059669">Q</text>'
+        '<line x1="456" y1="54" x2="414" y2="100" stroke="#059669" stroke-width="1.4" stroke-dasharray="3 3" marker-end="url(#arrG2)"/>'
+        '<text x="412" y="182" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1D4ED8">R = 0, M_O = M_Q = +2LF z</text>'
+        '</svg>'
+    )
+
+    v2_mech_notes: Dict[str, Any] = {
+        "schema": "daytrace.study_notes.v3",
+        "version_no": 2,
+        "version_label": "V2 · 双源交叉精修",
+        "created_at": today_iso,
+        "updated_at": today_iso,
+        "synthesis_mode": "Agent 精修（双机位交叉核验 · 结合绑定教材 Ch.2）",
+        "subject_name": "高等工程力学",
+        "subject_template": "bilingual_stem",
+        "lecture_title": "第 2 章 力螺旋（torsor）：空间约化、主矩换点、中心轴与四类判别",
+        "one_line_takeaway": (
+            "作用在刚体上的任意空间力系，选定参考点 $P$ 后均可归结为主矢 $\\vec{R}$（平动合力）与对点主矩 $\\vec{M}_P$（绕点转动效应）两个向量。"
+            "配合换点公式 $\\vec{M}_B = \\vec{M}_A + \\overrightarrow{BA}\\wedge\\vec{R}$ 与标量不变量 $I_{\\mathcal{T}} = \\vec{R}\\cdot\\vec{M}_P$，"
+            "即可完备判别零力螺旋、纯力偶、滑移矢与一般力螺旋，并定位主矩模长最小的中心轴。"
+        ),
+        "learning_roadmap": [
+            "点 $P$ 约化元素 $(\\vec{R}, \\vec{M}_P)$",
+            "主矩换点与特殊平行方向",
+            "标量不变量与等投影性",
+            "四类力螺旋判别",
+            "中心轴垂足与参数方程",
+        ],
+        "quality_audit": {
+            "refined_by": "agent:external",
+            "refined_at": today_iso,
+            "asr_quality_note": "采用领夹麦 32-bit Float 主轨与平板副机位双源互补校订，结合绑定《Engineering_Mechanics_Course_Material.pdf》Ch.2 pp.18–27 逐项核验公式与数值。",
+            "cross_verified_session_id": "demo_sess_mech_03_backup",
+            "corrected_segment_count": 9,
+            "uncertain_ranges": [],
+        },
+        "formulas_and_theorems": [
+            {
+                "name": "离散力系约化元素",
+                "latex": "\\{\\mathcal{T}\\}_P = \\begin{Bmatrix} \\vec{R} = \\sum_{i=1}^{n} \\vec{F}_i \\\\[4pt] \\vec{M}_P = \\sum_{i=1}^{n} \\overrightarrow{PM_i} \\wedge \\vec{F}_i \\end{Bmatrix}_P",
+                "condition": "右手正交规范基，长度统一为 $\\text{m}$；$\\vec{R}$ 与参考点无关。",
+                "usage": "位矢 $\\overrightarrow{PM_i}$ 由矩心 $P$ 指向施力点 $M_i$；过点 $P$ 的力矩为零。",
+                "source_ref": "Course Material Ch.2.2 p.18",
+                "time_label": "00:14:22",
+                "start_ms": 862000,
+            },
+            {
+                "name": "主矩换点公式",
+                "latex": "\\vec{M}_B = \\vec{M}_A + \\overrightarrow{BA}\\wedge\\vec{R} = \\vec{M}_A - \\overrightarrow{AB}\\wedge\\vec{R}",
+                "condition": "题干若给 $\\overrightarrow{AB}$，须先整体取反写 $\\overrightarrow{BA} = -\\overrightarrow{AB}$。",
+                "usage": "若 $\\overrightarrow{AB}\\parallel\\vec{R}$，则附加矩为零，$\\vec{M}_B = \\vec{M}_A$。",
+                "source_ref": "Course Material Ch.2.4 p.22",
+                "time_label": "00:36:45",
+                "start_ms": 2205000,
+            },
+            {
+                "name": "标量不变量与等投影性",
+                "latex": "I_{\\mathcal{T}} = \\vec{R}\\cdot\\vec{M}_A = \\vec{R}\\cdot\\vec{M}_B, \\qquad \\vec{M}_A\\cdot\\overrightarrow{AB} = \\vec{M}_B\\cdot\\overrightarrow{AB}",
+                "condition": "空间任意两点恒成立；$I_{\\mathcal{T}}$ 单位为 $\\text{N}^2\\cdot\\text{m}$。",
+                "usage": "由 $I_{\\mathcal{T}}=0$（$\\vec{R}\\neq\\vec{0}$）判别滑移矢；用点积十秒自检换点结果。",
+                "source_ref": "Course Material Ch.2.4 p.23",
+                "time_label": "00:41:10",
+                "start_ms": 2470000,
+            },
+            {
+                "name": "中心轴垂足与轴上主矩",
+                "latex": "\\overrightarrow{OQ_0} = \\frac{\\vec{R}\\wedge\\vec{M}_O}{\\|\\vec{R}\\|^2}, \\qquad \\forall Q\\in(\\Delta),\\ \\vec{M}_Q = \\frac{I_{\\mathcal{T}}}{\\|\\vec{R}\\|^2}\\vec{R}",
+                "condition": "仅当 $\\vec{R}\\neq\\vec{0}$ 时存在唯一中心轴 $(\\Delta)$。",
+                "usage": "分子固定为 $\\vec{R}$ 在左叉乘 $\\vec{M}_O$；参数方程 $\\overrightarrow{OQ}(\\lambda)=\\overrightarrow{OQ_0}+\\lambda\\vec{R}$。",
+                "source_ref": "Course Material Ch.2.6 pp.26–27",
+                "time_label": "01:02:15",
+                "start_ms": 3735000,
+            },
+        ],
+        "concept_tutorials": [
+            {
+                "title": "中心轴垂足公式的双重向量积严格证明",
+                "source_badge": "优化讲解",
+                "core_question": "当 $\\vec{R}\\neq\\vec{0}$ 时，如何由共线条件与正交条件唯一导出垂足 $\\overrightarrow{OQ_0} = \\frac{\\vec{R}\\wedge\\vec{M}_O}{\\|\\vec{R}\\|^2}$？",
+                "intuition": "中心轴 $(\\Delta)$ 是空间中主矩 $\\vec{M}_Q$ 与主矢 $\\vec{R}$ 共线的点集（满足 $\\vec{R}\\wedge\\vec{M}_Q = \\vec{0}$）。附加垂足正交约束 $\\vec{R}\\cdot\\overrightarrow{OQ_0} = 0$，即可唯一锁定离原点最近的垂足点 $Q_0$。",
+                "svg_diagram": demo_svg_central_axis,
+                "svg_caption": "中心轴几何关系：垂足 Q₀ 满足 OQ₀ ⊥ R，轴上任一点 Q(λ) 沿主矢方向 R 延伸",
+                "formula_latex": "\\overrightarrow{OQ_0} = \\frac{\\vec{R}\\wedge\\vec{M}_O}{\\|\\vec{R}\\|^2}, \\qquad \\overrightarrow{OQ}(\\lambda) = \\overrightarrow{OQ_0} + \\lambda\\vec{R}\\ (\\lambda\\in\\mathbb{R})",
+                "symbols": [
+                    "$Q_0$：原点 $O$ 在中心轴 $(\\Delta)$ 上的唯一正交垂足（$\\vec{R}\\cdot\\overrightarrow{OQ_0}=0$）",
+                    "$\\vec{M}_Q = \\frac{I_{\\mathcal{T}}}{\\|\\vec{R}\\|^2}\\vec{R}$：轴上各点主矩，与 $\\vec{R}$ 共线且模长全场最小"
+                ],
+                "structured_steps": [
+                    {
+                        "title": "代入换点公式并展开双重向量积",
+                        "prose": "将 $\\vec{M}_{Q_0} = \\vec{M}_O + \\overrightarrow{Q_0 O}\\wedge\\vec{R}$ 代入 $\\vec{R}\\wedge\\vec{M}_{Q_0}=\\vec{0}$：",
+                        "latex_block": "\\begin{aligned}\n\\vec{0} &= \\vec{R}\\wedge\\vec{M}_O + \\vec{R}\\wedge\\big(\\overrightarrow{Q_0 O}\\wedge\\vec{R}\\big) \\\\\n&= \\vec{R}\\wedge\\vec{M}_O + (\\vec{R}\\cdot\\vec{R})\\overrightarrow{Q_0 O} - \\big(\\vec{R}\\cdot\\overrightarrow{Q_0 O}\\big)\\vec{R} .\n\\end{aligned}",
+                        "explanation": ""
+                    },
+                    {
+                        "title": "利用正交条件消元解出 $\\overrightarrow{OQ_0}$",
+                        "prose": "因 $\\vec{R}\\cdot\\overrightarrow{Q_0 O}=0$，移项并将 $\\overrightarrow{Q_0 O}=-\\overrightarrow{OQ_0}$ 反号即得：",
+                        "latex_block": "\\|\\vec{R}\\|^2\\overrightarrow{OQ_0} = \\vec{R}\\wedge\\vec{M}_O \\implies \\overrightarrow{OQ_0} = \\frac{\\vec{R}\\wedge\\vec{M}_O}{\\|\\vec{R}\\|^2} .",
+                        "explanation": ""
+                    }
+                ],
+                "common_confusion": "分子次序固定为 $\\vec{R}\\wedge\\vec{M}_O$（$\\vec{R}$ 在左），颠倒顺序会使垂足落到原点对称的反侧。",
+                "source_ref": "Course Material Ch.2.6 pp.26–27",
+                "time_label": "01:02:15",
+                "start_ms": 3735000,
+            }
+        ],
+        "worked_examples": [
+            {
+                "problem": "对称三力杆与纯力偶对比",
+                "source_badge": "优化讲解",
+                "complexity": "conceptual",
+                "core_question": "当两组力系的主矢均为 $\\vec{R}=\\vec{0}$ 时，为何一组保持静止、另一组却发生纯转动？",
+                "given": [
+                    "直杆长 $2L$，中点在原点 $O(0,0,0)$，左端 $A(-L,0,0)$，右端 $B(L,0,0)$",
+                    "情形甲：$A, B$ 各受 $+F\\vec{y}$，中点 $O$ 受 $-2F\\vec{y}$；情形乙：$A$ 受 $-F\\vec{y}$，$B$ 受 $+F\\vec{y}$"
+                ],
+                "find": [
+                    "分别计算两组力系在点 $O$ 的主矢、主矩并判别力螺旋类别",
+                    "对情形乙将参考点移至任意点 $Q$，验证力偶矩不随参考点改变"
+                ],
+                "svg_diagram": demo_svg_couple_bar,
+                "svg_caption": "杆件 AB 与两组受力对比：情形甲三力对称平衡，情形乙等大反向平行力构成纯力偶",
+                "comparison_cases": [
+                    {
+                        "title": "情形甲｜对称三力杆",
+                        "subtitle": "两端同向支承、中点反向加载",
+                        "steps": [
+                            {
+                                "label": "主矢与对点 $O$ 主矩：",
+                                "prose": "",
+                                "latex_block": "\\begin{aligned}\n\\vec{R}_{\\text{甲}} &= F\\vec{y} + F\\vec{y} - 2F\\vec{y} = \\vec{0} \\\\\n\\vec{M}_{O,\\text{甲}} &= (-L\\vec{x})\\wedge(F\\vec{y}) + (L\\vec{x})\\wedge(F\\vec{y}) = \\vec{0} .\n\\end{aligned}"
+                            }
+                        ],
+                        "conclusion": "属于零力螺旋，杆件保持静力平衡。"
+                    },
+                    {
+                        "title": "情形乙｜双手反向施力",
+                        "subtitle": "两端等大、反向、平行施力",
+                        "steps": [
+                            {
+                                "label": "主矢与对点 $O$ 主矩：",
+                                "prose": "",
+                                "latex_block": "\\begin{aligned}\n\\vec{R}_{\\text{乙}} &= -F\\vec{y} + F\\vec{y} = \\vec{0} \\\\\n\\vec{M}_{O,\\text{乙}} &= (-L\\vec{x})\\wedge(-F\\vec{y}) + (L\\vec{x})\\wedge(F\\vec{y}) = 2LF\\vec{z} .\n\\end{aligned}"
+                            }
+                        ],
+                        "conclusion": "属于纯力偶，杆件绕中心逆时针转动而不平移。"
+                    }
+                ],
+                "structured_steps": [
+                    {
+                        "step_label": "换点验证",
+                        "title": "将情形乙参考点移至任意点 $Q$",
+                        "prose": "",
+                        "latex_block": "\\vec{M}_{Q,\\text{乙}} = \\vec{M}_{O,\\text{乙}} + \\overrightarrow{QO}\\wedge\\vec{0} = 2LF\\vec{z} .",
+                        "explanation": "纯力偶在全空间任意点处的主矩完全相同。"
+                    }
+                ],
+                "conclusion": "$\\vec{R}=\\vec{0}$ 仅是刚体静力平衡的必要非充分条件，必须继续核验某一点主矩是否为零。",
+                "key_trap": "左端位矢必须从矩心 $O$ 指向 $A$ 写作 $\\overrightarrow{OA}=-L\\vec{x}$，误写为 $+L\\vec{x}$ 会将纯力偶错算为零。",
+                "source_ref": "Course Material Ch.2.6.2 p.25",
+                "time_label": "00:28:12",
+                "start_ms": 1692000,
+            },
+            {
+                "problem": "主矩换点双算例与标量不变量验算",
+                "source_badge": "课堂原题",
+                "complexity": "comprehensive",
+                "core_question": "已知点 $A$ 的约化元素与向量 $\\overrightarrow{AB}$，如何准确求得点 $B$ 主矩并用点积当场排查算错？",
+                "given": [
+                    "算例甲：$\\vec{R}=(2,-1,3)$，$\\vec{M}_A=(1,4,-2)$，$\\overrightarrow{AB}=(1,2,-1)$",
+                    "算例乙：$\\vec{R}=(2,1,2)$，$\\vec{M}_A=(3,-1,4)$，$\\overrightarrow{AB}=(1,2,1)$"
+                ],
+                "find": [
+                    "分别求出两道算例在点 $B$ 处的主矩 $\\vec{M}_B$",
+                    "在 $A, B$ 两点计算标量不变量 $I_{\\mathcal{T}}$ 与等投影性核验结果"
+                ],
+                "comparison_cases": [
+                    {
+                        "title": "算例甲｜先取 BA = (-1, -2, 1)",
+                        "subtitle": "",
+                        "steps": [
+                            {
+                                "label": "",
+                                "prose": "",
+                                "latex_block": "\\begin{aligned}\n\\overrightarrow{BA}\\wedge\\vec{R} &= (-1,-2,1)\\wedge(2,-1,3) \\\\\n&= (-5,\\ 5,\\ 5) \\\\[3pt]\n\\vec{M}_B &= (1,4,-2)+(-5,5,5) = (-4,\\ 9,\\ 3) .\n\\end{aligned}"
+                            }
+                        ],
+                        "conclusion": "$\\vec{M}_B = (-4, 9, 3)$，主矢仍为 $(2,-1,3)$。"
+                    },
+                    {
+                        "title": "算例乙｜先取 BA = (-1, -2, -1)",
+                        "subtitle": "",
+                        "steps": [
+                            {
+                                "label": "",
+                                "prose": "",
+                                "latex_block": "\\begin{aligned}\n\\overrightarrow{BA}\\wedge\\vec{R} &= (-1,-2,-1)\\wedge(2,1,2) \\\\\n&= (-3,\\ 0,\\ 3) \\\\[3pt]\n\\vec{M}_B &= (3,-1,4)+(-3,0,3) = (0,\\ -1,\\ 7) .\n\\end{aligned}"
+                            }
+                        ],
+                        "conclusion": "$\\vec{M}_B = (0, -1, 7)$，主矢仍为 $(2,1,2)$。"
+                    }
+                ],
+                "structured_steps": [
+                    {
+                        "step_label": "不变量验算",
+                        "title": "核对 $A, B$ 两点标量不变量与等投影性",
+                        "prose": "",
+                        "latex_block": "\\begin{aligned}\n\\text{算例甲：}\\vec{R}\\cdot\\vec{M}_A &= 2-4-6 = -8, \\qquad \\vec{R}\\cdot\\vec{M}_B = -8-9+9 = -8 \\\\\n\\text{算例乙：}\\vec{R}\\cdot\\vec{M}_A &= 6-1+8 = 13, \\qquad \\vec{R}\\cdot\\vec{M}_B = 0-1+14 = 13 \\\\\n\\text{等投影：}\\vec{M}_A\\cdot\\overrightarrow{AB} &= 3-2+4 = 5, \\qquad \\vec{M}_B\\cdot\\overrightarrow{AB} = 0-2+7 = 5\n\\end{aligned}",
+                        "explanation": ""
+                    }
+                ],
+                "conclusion": "换点前先将 $\\overrightarrow{AB}$ 反号为 $\\overrightarrow{BA}$：算例甲守恒量为 $I_{\\mathcal{T}}=-8$，算例乙守恒量为 $I_{\\mathcal{T}}=13$ 且连线投影为 $5$。",
+                "key_trap": "切忌直接把题干给定的 $\\overrightarrow{AB}$ 代入叉积，否则附加力矩三项分量符号全部写反。",
+                "variant_drill": {
+                    "title": "沿主矢平行方向移动参考点",
+                    "source_badge": "补充变式",
+                    "prompt": "若算例甲中另取点 $C$ 使 $\\overrightarrow{AC}=(-4,2,-6)=-2\\vec{R}$，求 $\\vec{M}_C$。",
+                    "latex_block": "\\overrightarrow{CA}\\wedge\\vec{R} = (2\\vec{R})\\wedge\\vec{R} = \\vec{0} \\implies \\vec{M}_C = \\vec{M}_A = (1, 4, -2) .",
+                    "conclusion": "沿平行于主矢 $\\vec{R}$ 的直线移动参考点时，主矩保持不变。"
+                },
+                "correction_note": "板书校对说明：课堂巡视发现多名同学漏做位矢取反，讲师现场补充点积不变量十秒自检步骤。",
+                "source_ref": "Tutorial Problems Ex.2–Ex.3 pp.1–2",
+                "time_label": "00:36:45",
+                "start_ms": 2205000,
+            },
+        ],
+        "practice_exercises": [
+            {
+                "id": "DM_P1",
+                "category": "理解题",
+                "source_badge": "补充变式",
+                "topic": "四类力螺旋判别与共面力系退化规律",
+                "question": "给定原点约化元素：(a) $\\vec{R}=(0,0,0),\\ \\vec{M}_O=(0,-5,0)$；(b) $\\vec{R}=(1,2,-2),\\ \\vec{M}_O=(2,1,2)$；(c) $\\vec{R}=(2,0,1),\\ \\vec{M}_O=(1,3,2)$（力 $\\text{N}$，矩 $\\text{N}\\cdot\\text{m}$）。判别各自类别，并说明为何 $xy$ 平面共面非零力系必为滑移矢或纯力偶。",
+                "given": ["三组原点约化元素 $(\\vec{R}, \\vec{M}_O)$"],
+                "find": ["计算 $I_{\\mathcal{T}}$ 判别类别，解释平面共面力系退化原因"],
+                "hint": "当 $\\vec{R}\\neq\\vec{0}$ 时必须算出代数点积 $I_{\\mathcal{T}}=\\vec{R}\\cdot\\vec{M}_O$ 是否为零。",
+                "structured_steps": [
+                    {
+                        "title": "逐组计算标量不变量",
+                        "prose": "",
+                        "latex_block": "\\begin{aligned}\n(a)\\ &\\vec{R}=\\vec{0},\\ \\vec{M}_O\\neq\\vec{0} \\implies \\text{纯力偶} \\\\\n(b)\\ &I_{\\mathcal{T}} = 1(2)+2(1)+(-2)(2) = 0 \\implies \\text{滑移矢} \\\\\n(c)\\ &I_{\\mathcal{T}} = 2(1)+0(3)+1(2) = 4\\neq 0 \\implies \\text{一般力螺旋}\n\\end{aligned}",
+                        "explanation": ""
+                    }
+                ],
+                "answer_text": "(a) 纯力偶；(b) 滑移矢；(c) 一般力螺旋。平面力系 $\\vec{R}$ 在 $xy$ 面内而 $\\vec{M}_O$ 沿 $z$ 轴，恒有 $I_{\\mathcal{T}}=0$。",
+                "verification_note": "量纲核验：$I_{\\mathcal{T}}$ 单位为 $\\text{N}^2\\cdot\\text{m}$，第 (b) 组验证了非零三维主矩点积仍可能为零。"
+            },
+            {
+                "id": "DM_P2",
+                "category": "变式题",
+                "source_badge": "补充变式",
+                "topic": "换点公式逆向反求旧点主矩与双不变量核验",
+                "question": "已知主矢 $\\vec{R}=(1,2,-2)\\,(\\text{N})$，点 $B(2,-1,3)\\,(\\text{m})$ 处主矩 $\\vec{M}_B=(-5,4,3)\\,(\\text{N}\\cdot\\text{m})$。逆向求点 $A(1,1,1)\\,(\\text{m})$ 处的主矩 $\\vec{M}_A$ 并完成双不变量验算。",
+                "given": ["$\\vec{R}=(1,2,-2)\\,\\text{N}$，$A(1,1,1)\\,\\text{m}$，$B(2,-1,3)\\,\\text{m}$，$\\vec{M}_B=(-5,4,3)\\,\\text{N}\\cdot\\text{m}$"],
+                "find": ["求 $\\vec{M}_A$ 并核验标量不变量与等投影性"],
+                "hint": "待求点为 $A$、已知点为 $B$，按 $\\vec{M}_A = \\vec{M}_B + \\overrightarrow{AB}\\wedge\\vec{R}$ 列式。",
+                "structured_steps": [
+                    {
+                        "title": "由 $\\overrightarrow{AB}=(1,-2,2)$ 计算 $\\vec{M}_A$",
+                        "prose": "",
+                        "latex_block": "\\vec{M}_A = (-5,4,3) + (1,-2,2)\\wedge(1,2,-2) = (-5,4,3)+(0,4,4) = (-5,8,7)\\,(\\text{N}\\cdot\\text{m}) .",
+                        "explanation": ""
+                    }
+                ],
+                "answer_text": "$\\vec{M}_A = (-5, 8, 7)\\,(\\text{N}\\cdot\\text{m})$。",
+                "verification_note": "$\\vec{R}\\cdot\\vec{M}_B = \\vec{R}\\cdot\\vec{M}_A = -3\\,\\text{N}^2\\cdot\\text{m}$；$\\vec{M}_B\\cdot\\overrightarrow{AB} = \\vec{M}_A\\cdot\\overrightarrow{AB} = -7\\,\\text{N}\\cdot\\text{m}^2$。"
+            },
+            {
+                "id": "DM_P3",
+                "category": "综合题",
+                "source_badge": "补充变式",
+                "topic": "三维中心轴定位与换参考点不变性验证",
+                "question": "设原点处 $\\vec{R}=(2,-1,2)\\,(\\text{N}),\\ \\vec{M}_O=(1,5,3)\\,(\\text{N}\\cdot\\text{m})$。(1) 求中心轴垂足 $\\overrightarrow{OQ_0}$ 与参数方程；(2) 改选点 $A(1,0,1)\\,(\\text{m})$ 重算垂足 $H_A$，证明 $H_A$ 落在同一条中心轴上。",
+                "given": ["$\\vec{R}=(2,-1,2)\\,\\text{N}$，$\\vec{M}_O=(1,5,3)\\,\\text{N}\\cdot\\text{m}$，$A(1,0,1)\\,\\text{m}$"],
+                "find": ["求 $\\overrightarrow{OQ_0}$、参数方程与 $\\overrightarrow{OH_A}$，验证共线对应的 $\\lambda$"],
+                "hint": "由 $\\overrightarrow{AH_A}=\\frac{\\vec{R}\\wedge\\vec{M}_A}{\\|\\vec{R}\\|^2}$ 算出新垂足后加上 $\\overrightarrow{OA}$。",
+                "structured_steps": [
+                    {
+                        "title": "计算原点垂足与点 $A$ 垂足比对",
+                        "prose": "",
+                        "latex_block": "\\begin{aligned}\n\\overrightarrow{OQ_0} &= \\frac{(2,-1,2)\\wedge(1,5,3)}{9} = \\frac{1}{9}(-13,-4,11)\\,(\\text{m}) \\\\\n\\vec{M}_A &= (1,5,3)+(-1,0,-1)\\wedge(2,-1,2) = (0,5,4)\\,(\\text{N}\\cdot\\text{m}) \\\\\n\\overrightarrow{OH_A} &= (1,0,1) + \\frac{(2,-1,2)\\wedge(0,5,4)}{9} = \\frac{1}{9}(-5,-8,19) = \\overrightarrow{OQ_0} + \\frac{4}{9}\\vec{R} .\n\\end{aligned}",
+                        "explanation": ""
+                    }
+                ],
+                "answer_text": "垂足 $Q_0 = \\frac{1}{9}(-13,-4,11)\\,\\text{m}$，新垂足 $H_A = \\frac{1}{9}(-5,-8,19)\\,\\text{m}$ 恰对应参数 $\\lambda = \\frac{4}{9}$ 处的轴上点。",
+                "verification_note": "正交核验：$\\vec{R}\\cdot\\overrightarrow{OQ_0} = 0$，$\\vec{R}\\cdot\\overrightarrow{AH_A} = 0$，单位均为 $\\text{m}$。"
+            },
+        ],
+        "self_check_questions": [
+            {
+                "question": "题干给出 $\\overrightarrow{AB}$ 求 $\\vec{M}_B$ 时，动笔列竖式叉积前的第一步标准动作是什么？",
+                "answer_cue": "先在草稿首行显式取反写出 $\\overrightarrow{BA} = -\\overrightarrow{AB}$，再代入 $\\vec{M}_B = \\vec{M}_A + \\overrightarrow{BA}\\wedge\\vec{R}$。"
+            },
+            {
+                "question": "看到空间力系满足 $\\vec{R}\\neq\\vec{0}$ 且 $\\vec{M}_O\\neq\\vec{0}$，能否直接断定它是一般力螺旋？",
+                "answer_cue": "不能，必须核算点积 $I_{\\mathcal{T}}=\\vec{R}\\cdot\\vec{M}_O$；若点积为零则是滑移矢。"
+            },
+        ],
+        "pitfall_table": [
+            {
+                "scene": "换点公式位矢",
+                "common_error": "将题干给定的 $\\overrightarrow{AB}$ 直接代入求 $\\vec{M}_B$",
+                "correct_handling": "先写 $\\overrightarrow{BA}=-\\overrightarrow{AB}$，核对下标次序 $\\vec{M}_B = \\vec{M}_A + \\overrightarrow{BA}\\wedge\\vec{R}$"
+            },
+            {
+                "scene": "静力平衡判别",
+                "common_error": "看到主矢 $\\vec{R}=\\vec{0}$ 即判定刚体平衡",
+                "correct_handling": "继续核算某一点主矩 $\\vec{M}_P$，排除纯力偶（$\\vec{R}=\\vec{0},\\ \\vec{M}_P\\neq\\vec{0}$）"
+            },
+            {
+                "scene": "中心轴垂足公式",
+                "common_error": "分子颠倒写成 $\\vec{M}_O\\wedge\\vec{R}$ 或分母漏平方",
+                "correct_handling": "固定分子 $\\vec{R}\\wedge\\vec{M}_O$（$\\vec{R}$ 在左），分母为 $\\|\\vec{R}\\|^2$"
+            },
+            {
+                "scene": "双力螺旋合成",
+                "common_error": "将不同参考点下的 $\\{\\mathcal{T}_1\\}_O$ 与 $\\{\\mathcal{T}_2\\}_A$ 直接相加",
+                "correct_handling": "先用换点公式统一搬运到同一参考点，再做主矩线性运算"
+            },
+        ],
+        "exam_signals": [],
+        "language_passages": [],
+        "bilingual_glossary": [
+            {
+                "term": "torsor / torseur",
+                "phonetic": "/ˈtɔːrsər/",
+                "lang_note": "核心对象",
+                "meaning": "力螺旋（成对记录主矢 $\\vec{R}$ 与对点主矩 $\\vec{M}_P$ 的数学对象）",
+                "collocation": "static torsor / reduction elements",
+                "time_label": "00:14:22",
+                "start_ms": 862000,
+            },
+            {
+                "term": "scalar invariant / invariant scalaire",
+                "phonetic": "/ˈskeɪlər ɪnˈvɛəriənt/",
+                "lang_note": "分类判据",
+                "meaning": "标量不变量 $I_{\\mathcal{T}} = \\vec{R}\\cdot\\vec{M}_P$",
+                "collocation": "verify the scalar invariant",
+                "time_label": "00:41:10",
+                "start_ms": 2470000,
+            },
+            {
+                "term": "sliding torsor / glisseur",
+                "phonetic": "/ˈslaɪdɪŋ ˈtɔːrsər/",
+                "lang_note": "高频类别",
+                "meaning": "滑移矢（$\\vec{R}\\neq\\vec{0}$ 且 $I_{\\mathcal{T}}=0$，轴上主矩为零）",
+                "collocation": "central axis of a sliding torsor",
+                "time_label": "01:02:15",
+                "start_ms": 3735000,
+            },
+        ],
+        "assignments_and_deadlines": [
+            {
+                "task": "周三课堂前 20 分钟进行向量分量、换点公式与中心轴 MCQ 随堂小测（闭卷禁计算器，结果须画框标出）",
+                "deadline": "周三 10:25",
+                "time_label": "00:46:15",
+                "start_ms": 2775000,
+            }
+        ],
+        "study_chapters": [
+            {"time_label": "00:00:00", "start_ms": 0, "title": "右手正交规范基与离散力系约化元素", "summary": "定义主矢 $\\vec{R}$ 与绑定参考点的主矩 $\\vec{M}_P$"},
+            {"time_label": "00:28:12", "start_ms": 1692000, "title": "对称三力杆与纯力偶对比及主矩换点演练", "summary": "区分零力螺旋与纯力偶，演练位矢取反与不变量验算"},
+            {"time_label": "01:02:15", "start_ms": 3735000, "title": "中心轴垂足公式双重叉积证明与随堂测验说明", "summary": "导出 $\\overrightarrow{OQ_0}$ 与三维参数方程"},
+        ],
+    }
+
     return {
         "id": "demo_sess_mech_03",
         "title": "第3讲：刚体空间力矩、叉积运算与力螺旋简化",
@@ -1608,128 +2063,16 @@ def get_demo_session_detail(session_id: str) -> Dict[str, Any]:
         "media": [],
         "insights": [],
         "structured_notes": {
-            "overview": "本讲系统推导了空间力对点之矩的矢量叉积定义、瓦里尼翁定理适用前提，以及任意空间力系向指定基点简化为力螺旋（主矢与主矩）的标准步骤。",
+            "overview": "系统推导空间力系向指定参考点约化为力螺旋的标准流程、主矩换点公式与标量不变量验算，并由双重向量积严格证明中心轴垂足公式。",
             "chapters": [
-                {"start_ms": 0, "time_label": "00:00:00", "title": "正向标准正交基与向量叉积右手定则"},
-                {"start_ms": 1420000, "time_label": "00:23:40", "title": "力对点之矩与瓦里尼翁定理"},
-                {"start_ms": 2775000, "time_label": "00:46:15", "title": "力螺旋基点平移变换与周三随堂测验说明"},
+                {"start_ms": 0, "time_label": "00:00:00", "title": "正向标准正交基与离散力系约化"},
+                {"start_ms": 1692000, "time_label": "00:28:12", "title": "对称三力杆、纯力偶与主矩换点演练"},
+                {"start_ms": 3735000, "time_label": "01:02:15", "title": "中心轴垂足公式证明与周三随堂测验说明"},
             ],
             "outline_sections": [],
             "todos": [],
         },
-        "study_notes": {
-            "schema": "daytrace.study_notes.v2",
-            "version_no": 2,
-            "synthesis_mode": "dual_pass_merged",
-            "subject_name": "高等工程力学",
-            "subject_template": "bilingual_stem",
-            "lecture_title": "刚体空间力矩、叉积运算与力螺旋简化",
-            "one_line_takeaway": "把一堆杂乱的力简化到同一个观察点 $A$ 时，只需要算清两件事：所有力合起来往哪推（主矢 $\\vec{R}$），以及绕 $A$ 点产生多大的拧转劲（主矩 $\\vec{M}_A$）；换观察点时不必重算每个分力，直接套换点公式即可。",
-            "concept_tutorials": [
-                {
-                    "title": "力对点之矩（Moment of a Force）与右手叉积",
-                    "why_it_matters": "同样用 $40\\,\\text{N}$ 的力推门，推门把手轻松推开，推门轴却纹丝不动——光有力矢量不够，必须定量算出『绕某点拧转的效果』。",
-                    "intuition": "把扳手套在原点 $O$ 的螺母上，手握在 $A$ 点施力 $\\vec{F}$。从螺母 $O$ 指向手握点 $A$ 的有向线段 $\\overrightarrow{OA}$ 就是力臂位矢，拧转效果由 $\\overrightarrow{OA}$ 叉乘 $\\vec{F}$ 决定，顺序绝不能反。",
-                    "formula_latex": "\\vec{M}_O(\\vec{F}) = \\overrightarrow{OA} \\times \\vec{F}",
-                    "symbols": [
-                        "$O$：你选定的矩心（观察参考点，如螺母中心）",
-                        "$A$：力 $\\vec{F}$ 作用线上任意已知点（如手握扳手的位置）",
-                        "$\\overrightarrow{OA}$：从矩心 $O$ 指向作用点 $A$ 的位置矢量（单位 $\\text{m}$）",
-                        "$\\vec{M}_O(\\vec{F})$：力对 $O$ 点的力矩矢量（单位 $\\text{N}\\cdot\\text{m}$，方向遵循右手螺旋）"
-                    ],
-                    "derivation_steps": [
-                        "第一步：在右手标准正交基 $(\\vec{x},\\vec{y},\\vec{z})$ 下写出位矢 $\\overrightarrow{OA}=(x_A,y_A,z_A)$ 与力 $\\vec{F}=(F_x,F_y,F_z)$。",
-                        "第二步：遮住第 1 行算 $x$ 分量：$y_A F_z - z_A F_y$；遮住第 2 行算 $y$ 分量：$z_A F_x - x_A F_z$；遮住第 3 行算 $z$ 分量：$x_A F_y - y_A F_x$。"
-                    ],
-                    "mini_example": "若扳手沿 $x$ 轴长 $0.2\\,\\text{m}$ 即 $\\overrightarrow{OA}=(0.2,0,0)$，手沿 $+y$ 推 $50\\,\\text{N}$ 即 $\\vec{F}=(0,50,0)$，则 $\\vec{M}_O = 0.2\\vec{x}\\times 50\\vec{y} = +10\\vec{z}\\,\\text{N}\\cdot\\text{m}$（逆时针拧紧）。",
-                    "common_confusion": "千万别写成 $\\overrightarrow{AO}\\times\\vec{F}$ 或 $\\vec{F}\\times\\overrightarrow{OA}$，两者都会让整道题正负号全反！",
-                    "time_label": "00:18:10",
-                    "start_ms": 1090000
-                }
-            ],
-            "exam_signals": [
-                {
-                    "point": "力对点 $O$ 之矩矢量顺序：$\\vec{M}_O(\\vec{F}) = \\vec{OA} \\times \\vec{F}$（位矢在前、力在后）",
-                    "importance": "必考",
-                    "pitfall": "叉积满足反交换律 $\\vec{F} \\times \\vec{OA} = -\\vec{M}_O(\\vec{F})$，顺序写反整题正负号全错",
-                    "time_label": "00:18:10",
-                    "start_ms": 1090000,
-                },
-                {
-                    "point": "力螺旋（wrench / torseur）换点公式：主矢 $\\vec{R}$ 与基点无关，主矩按 $\\vec{M}_B = \\vec{M}_A + \\vec{BA} \\times \\vec{R}$ 变换",
-                    "importance": "必考",
-                    "pitfall": "把 $\\vec{BA}$ 误写成 $\\vec{AB}$，或漏验基向量是否为右手正交规范基",
-                    "time_label": "00:36:45",
-                    "start_ms": 2205000,
-                },
-            ],
-            "formulas_and_theorems": [
-                {
-                    "name": "空间力对参考点之矩（Moment of a Force）",
-                    "latex": "\\vec{M}_O(\\vec{F}) = \\vec{OA} \\times \\vec{F}",
-                    "condition": "$A$ 为力 $\\vec{F}$ 作用线上任意已知点，坐标系为右手标准正交基",
-                    "usage": "将 $\\vec{OA}$ 与 $\\vec{F}$ 投影为三轴分量后按三阶行列式展开",
-                    "time_label": "00:18:10",
-                    "start_ms": 1090000,
-                },
-                {
-                    "name": "力螺旋基点转移公式（BABAR / Varignon Shift）",
-                    "latex": "\\vec{M}_B = \\vec{M}_A + \\vec{BA} \\times \\vec{R}",
-                    "condition": "同一刚体力系主矢为 $\\vec{R} = \\sum \\vec{F}_i$，已知对 $A$ 点主矩 $\\vec{M}_A$",
-                    "usage": "记忆口诀 $B \\to A + \\vec{BA} \\times \\vec{R}$，无需对每个分力重新求矩",
-                    "time_label": "00:36:45",
-                    "start_ms": 2205000,
-                },
-            ],
-            "worked_examples": [
-                {
-                    "problem": "三维支架端点 $A(2, 1, 0)\\,\\text{m}$ 受拉力 $\\vec{F} = (0, -30, 40)\\,\\text{N}$，求对底座原点 $O$ 的力矩 $\\vec{M}_O(\\vec{F})$。",
-                    "steps": [
-                        "步骤 1：写出从矩心指向作用点的位矢 $\\vec{OA} = (2, 1, 0)\\,\\text{m}$",
-                        "步骤 2：按右手正交基列叉积 $(2, 1, 0) \\times (0, -30, 40) = (40, -80, -60)\\,\\text{N}\\cdot\\text{m}$",
-                    ],
-                    "key_trap": "$y$ 分量符号含负号 $(-1)^{1+2}$，务必核对 $2 \\times 40$ 前的负号",
-                    "time_label": "00:28:12",
-                    "start_ms": 1692000,
-                }
-            ],
-            "language_passages": [],
-            "bilingual_glossary": [
-                {
-                    "term": "orthonormal basis",
-                    "phonetic": "n. phr.",
-                    "lang_note": "双语力学核心",
-                    "meaning": "标准正交基",
-                    "collocation": "direct orthonormal basis（右手正向标准正交基）",
-                    "context_sentence": "Before computing any cross product, verify that the basis is direct and orthonormal.",
-                    "time_label": "00:14:22",
-                    "start_ms": 862000,
-                },
-                {
-                    "term": "moment of a force",
-                    "phonetic": "n. phr.",
-                    "lang_note": "静力学必考",
-                    "meaning": "力矩（力对某点或某轴之矩）",
-                    "collocation": "M_O(F) = OA × F（对参考点 O 的力矩叉积表达式）",
-                    "context_sentence": "The moment of a force about point O depends on the choice of reference point O.",
-                    "time_label": "00:18:10",
-                    "start_ms": 1090000,
-                },
-            ],
-            "assignments_and_deadlines": [
-                {
-                    "task": "周三课堂前 20 分钟进行向量分量与叉积 MCQ 随堂小测，禁止用平板，自备纸笔",
-                    "deadline": "周三 10:25",
-                    "time_label": "00:46:15",
-                    "start_ms": 2775000,
-                }
-            ],
-            "study_chapters": [
-                {"time_label": "00:00:00", "start_ms": 0, "title": "右手标准正交基与叉积回顾", "summary": "确认基向量模长与正交性"},
-                {"time_label": "00:18:10", "start_ms": 1090000, "title": "空间力矩叉积定义与符号陷阱", "summary": "推导位矢叉乘力矢量"},
-                {"time_label": "00:36:45", "start_ms": 2205000, "title": "力螺旋基点平移公式与随堂测验通知", "summary": "主矩换点公式与周三测验要求"},
-            ],
-        },
+        "study_notes": v2_mech_notes,
         "study_versions": [
             {
                 "version_no": 1,
@@ -1739,24 +2082,24 @@ def get_demo_session_detail(session_id: str) -> Dict[str, Any]:
                 "subject_name": "高等工程力学",
                 "subject_template": "bilingual_stem",
                 "lecture_title": "空间力矩与叉积基础初稿",
-                "one_line_takeaway": "记录课堂讲述的叉积右手定则与力矩基本定义（未经课件交叉核对前的初稿）。",
+                "one_line_takeaway": "记录课堂讲述的叉积右手定则与力矩基本定义（未经外部课件交叉核对前的初稿）。",
                 "exam_signals": [
                     {
                         "point": "力对点 $O$ 之矩等于位矢与力的叉积",
                         "importance": "高频",
                         "pitfall": "注意叉积方向符合右手螺旋",
-                        "time_label": "00:18:10",
-                        "start_ms": 1090000,
+                        "time_label": "00:14:22",
+                        "start_ms": 862000,
                     }
                 ],
                 "formulas_and_theorems": [
                     {
                         "name": "力对点之矩",
-                        "latex": "\\vec{M}_O(\\vec{F}) = \\vec{OA} \\times \\vec{F}",
-                        "condition": "三维笛卡尔坐标系",
+                        "latex": "\\vec{M}_O(\\vec{F}) = \\overrightarrow{OA} \\wedge \\vec{F}",
+                        "condition": "三维正交规范基",
                         "usage": "按行列式展开计算",
-                        "time_label": "00:18:10",
-                        "start_ms": 1090000,
+                        "time_label": "00:14:22",
+                        "start_ms": 862000,
                     }
                 ],
                 "worked_examples": [],
@@ -1767,75 +2110,7 @@ def get_demo_session_detail(session_id: str) -> Dict[str, Any]:
                     {"time_label": "00:00:00", "start_ms": 0, "title": "叉积与空间力矩导论", "summary": "初稿章节切分"},
                 ],
             },
-            {
-                "version_no": 2,
-                "version_label": "V2 · Agent多维精修",
-                "created_at": today_iso,
-                "synthesis_mode": "外部 Agent 结合课件与笔记精修",
-                "subject_name": "高等工程力学",
-                "subject_template": "bilingual_stem",
-                "lecture_title": "刚体空间力矩、叉积运算与力螺旋简化",
-                "one_line_takeaway": "求力矩先认准正向标准正交基（direct orthonormal basis），用位矢 $\\vec{OA} \\times \\vec{F}$ 切勿颠倒叉积顺序；换参考点直接套基点变换公式。",
-                "exam_signals": [
-                    {
-                        "point": "力对点 $O$ 之矩矢量顺序：$\\vec{M}_O(\\vec{F}) = \\vec{OA} \\times \\vec{F}$（位矢在前、力在后）",
-                        "importance": "必考",
-                        "pitfall": "叉积满足反交换律 $\\vec{F} \\times \\vec{OA} = -\\vec{M}_O(\\vec{F})$，顺序写反整题正负号全错",
-                        "source_ref": "Course Material Ch.1.4 p.13",
-                        "time_label": "00:18:10",
-                        "start_ms": 1090000,
-                    },
-                    {
-                        "point": "力螺旋（wrench / torseur）换点公式：主矢 $\\vec{R}$ 与基点无关，主矩按 $\\vec{M}_B = \\vec{M}_A + \\vec{BA} \\times \\vec{R}$ 变换",
-                        "importance": "必考",
-                        "pitfall": "把 $\\vec{BA}$ 误写成 $\\vec{AB}$，或漏验基向量是否为右手正交规范基",
-                        "source_ref": "Course Material Ch.2.2 p.18",
-                        "time_label": "00:36:45",
-                        "start_ms": 2205000,
-                    },
-                ],
-                "formulas_and_theorems": [
-                    {
-                        "name": "空间力对参考点之矩（Moment of a Force）",
-                        "latex": "\\vec{M}_O(\\vec{F}) = \\vec{OA} \\times \\vec{F}",
-                        "condition": "$A$ 为力 $\\vec{F}$ 作用线上任意已知点，坐标系为右手标准正交基",
-                        "usage": "将 $\\vec{OA}$ 与 $\\vec{F}$ 投影为三轴分量后按三阶行列式展开",
-                        "source_ref": "Course Material Ch.1.4 p.13",
-                        "time_label": "00:18:10",
-                        "start_ms": 1090000,
-                    },
-                    {
-                        "name": "力螺旋基点转移公式（BABAR / Varignon Shift）",
-                        "latex": "\\vec{M}_B = \\vec{M}_A + \\vec{BA} \\times \\vec{R}",
-                        "condition": "同一刚体力系主矢为 $\\vec{R} = \\sum \\vec{F}_i$，已知对 $A$ 点主矩 $\\vec{M}_A$",
-                        "usage": "记忆口诀 $B \\to A + \\vec{BA} \\times \\vec{R}$，无需对每个分力重新求矩",
-                        "source_ref": "Course Material Ch.2.2 p.18",
-                        "time_label": "00:36:45",
-                        "start_ms": 2205000,
-                    },
-                ],
-                "worked_examples": [
-                    {
-                        "problem": "三维支架端点 $A(2, 1, 0)\\,\\text{m}$ 受拉力 $\\vec{F} = (0, -30, 40)\\,\\text{N}$，求对底座原点 $O$ 的力矩 $\\vec{M}_O(\\vec{F})$。",
-                        "steps": [
-                            "步骤 1：写出从矩心指向作用点的位矢 $\\vec{OA} = (2, 1, 0)\\,\\text{m}$",
-                            "步骤 2：按右手正交基列叉积 $(2, 1, 0) \\times (0, -30, 40) = (40, -80, -60)\\,\\text{N}\\cdot\\text{m}$",
-                        ],
-                        "key_trap": "$y$ 分量符号含负号 $(-1)^{1+2}$，务必核对 $2 \\times 40$ 前的负号",
-                        "source_ref": "Tutorial 1.1.4",
-                        "time_label": "00:28:12",
-                        "start_ms": 1692000,
-                    }
-                ],
-                "language_passages": [],
-                "bilingual_glossary": [],
-                "assignments_and_deadlines": [],
-                "study_chapters": [
-                    {"time_label": "00:00:00", "start_ms": 0, "title": "右手标准正交基与叉积回顾", "summary": "确认基向量模长与正交性"},
-                    {"time_label": "00:18:10", "start_ms": 1090000, "title": "空间力矩叉积定义与符号陷阱", "summary": "推导位矢叉乘力矢量"},
-                    {"time_label": "00:36:45", "start_ms": 2205000, "title": "力螺旋基点平移公式与随堂测验通知", "summary": "主矩换点公式与周三测验要求"},
-                ],
-            },
+            v2_mech_notes,
         ],
         "segments": [
             {
@@ -1851,7 +2126,7 @@ def get_demo_session_detail(session_id: str) -> Dict[str, Any]:
                 "wall_end": "10:39:38",
                 "text": "Before computing any cross product in 3D statics, always check that your vectors are expressed in a direct orthonormal basis.",
                 "raw_asr_text": "",
-                "confidence": 0.94,
+                "confidence": 0.96,
                 "match_state": "auto",
                 "is_manual_verified": 1,
                 "voice_tag": "",
@@ -1863,13 +2138,13 @@ def get_demo_session_detail(session_id: str) -> Dict[str, Any]:
                 "speaker_id": "spk_demo_2",
                 "speaker_name": "Prof. Laurent",
                 "cluster_label": "SPK_0",
-                "start_ms": 1090000,
-                "end_ms": 1108000,
-                "wall_start": "10:43:10",
-                "wall_end": "10:43:28",
-                "text": "Remember: the moment of a force about O is OA cross F — position vector first, force vector second. Never flip the order.",
+                "start_ms": 2205000,
+                "end_ms": 2224000,
+                "wall_start": "11:01:45",
+                "wall_end": "11:02:04",
+                "text": "In the moment shift formula M_B equals M_A plus BA wedge R, always flip AB into BA on the very first line, then check R dot M_B.",
                 "raw_asr_text": "",
-                "confidence": 0.96,
+                "confidence": 0.97,
                 "match_state": "auto",
                 "is_manual_verified": 1,
                 "voice_tag": "highlight",
@@ -1881,16 +2156,34 @@ def get_demo_session_detail(session_id: str) -> Dict[str, Any]:
                 "speaker_id": "spk_demo_2",
                 "speaker_name": "Prof. Laurent",
                 "cluster_label": "SPK_0",
-                "start_ms": 2775000,
-                "end_ms": 2792000,
-                "wall_start": "11:11:15",
-                "wall_end": "11:11:32",
-                "text": "Next Wednesday we will have a 20-minute MCQ quiz on vector components and cross products. Bring pen and paper only, no tablets.",
+                "start_ms": 3735000,
+                "end_ms": 3754000,
+                "wall_start": "11:27:15",
+                "wall_end": "11:27:34",
+                "text": "Along the central axis Delta, the moment is collinear with the resultant R, and its foot Q0 satisfies R dot OQ0 equals zero.",
                 "raw_asr_text": "",
                 "confidence": 0.95,
                 "match_state": "auto",
                 "is_manual_verified": 1,
                 "voice_tag": "",
+            },
+            {
+                "id": -104,
+                "session_id": "demo_sess_mech_03",
+                "seq_idx": 4,
+                "speaker_id": "spk_demo_1",
+                "speaker_name": "本人（佩戴者）",
+                "cluster_label": "SPK_1",
+                "start_ms": 4910000,
+                "end_ms": 4923000,
+                "wall_start": "11:46:50",
+                "wall_end": "11:47:03",
+                "text": "交给AI，晚上结合工程力学第二章官方讲义和习题册，帮我整理一份带空白手算卷的考前刷题长 PDF。",
+                "raw_asr_text": "",
+                "confidence": 0.98,
+                "match_state": "auto",
+                "is_manual_verified": 1,
+                "voice_tag": "agent_task",
             },
         ],
     }

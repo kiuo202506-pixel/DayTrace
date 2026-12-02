@@ -1255,11 +1255,10 @@ def _wrap_full_html_doc(body_html: str, doc_title: str) -> str:
     )
 
 
-def _trim_page_bottom_whitespace(pg: Any, bottom_pad_pt: float = 34.0) -> None:
-    """Trim excess trailing bottom whitespace on a continuous long page so the sheet ends cleanly below the last block."""
-    import fitz
-
+def _compute_page_content_bottom(pg: Any) -> float:
+    """Return the lowest y1 coordinate (top-down pt) of visible text, images, or non-canvas drawings."""
     max_y = 0.0
+    page_h = float(pg.rect.height)
     for blk in pg.get_text("blocks"):
         if len(blk) >= 4 and str(blk[4] or "").strip():
             max_y = max(max_y, float(blk[3]))
@@ -1269,31 +1268,24 @@ def _trim_page_bottom_whitespace(pg: Any, bottom_pad_pt: float = 34.0) -> None:
             max_y = max(max_y, float(bb[3]))
     for drw in pg.get_drawings():
         rc = drw.get("rect")
-        if rc is not None and float(rc.height) < float(pg.rect.height) * 0.95:
+        if rc is not None and float(rc.height) < page_h * 0.95:
             max_y = max(max_y, float(rc.y1))
-
-    if 200.0 < max_y < float(pg.rect.height) - bottom_pad_pt - 12.0:
-        new_rect = fitz.Rect(0.0, 0.0, float(pg.rect.width), round(max_y + bottom_pad_pt, 1))
-        pg.set_mediabox(new_rect)
-        pg.set_cropbox(new_rect)
+    return max_y
 
 
-def _stitch_doc_to_single_long_page(src_doc: Any, target_doc: Any) -> None:
-    """Ensure `src_doc` is inserted into `target_doc` as ONE self-contained continuous vector page (`<= 14,100 pt`)."""
+def _stitch_doc_to_single_long_page(src_doc: Any, target_doc: Any, bottom_pad_pt: float = 34.0) -> None:
+    """Ensure `src_doc` is inserted into `target_doc` as ONE self-contained continuous vector page (`<= 14,100 pt`) with top-preserved bottom trim."""
     import fitz
 
     if len(src_doc) == 0:
-        return
-    if len(src_doc) == 1 and src_doc[0].rect.height <= 14100.0:
-        target_doc.insert_pdf(src_doc)
-        _trim_page_bottom_whitespace(target_doc[-1])
         return
 
     w_pt = float(src_doc[0].rect.width)
     sum_h_pt = sum(float(pg.rect.height) for pg in src_doc)
     scale_f = min(1.0, 14000.0 / max(sum_h_pt, 1.0))
-    out_w = w_pt * scale_f
-    out_h = sum_h_pt * scale_f
+    out_w = round(w_pt * scale_f, 2)
+    out_h = round(sum_h_pt * scale_f, 2)
+
     tmp_doc = fitz.open()
     try:
         long_pg = tmp_doc.new_page(width=out_w, height=out_h)
@@ -1302,8 +1294,23 @@ def _stitch_doc_to_single_long_page(src_doc: Any, target_doc: Any) -> None:
             ph = float(src_doc[sp_idx].rect.height) * scale_f
             long_pg.show_pdf_page(fitz.Rect(0, y_cur, out_w, y_cur + ph), src_doc, sp_idx)
             y_cur += ph
-        _trim_page_bottom_whitespace(long_pg)
-        baked_bytes = tmp_doc.tobytes(garbage=2, deflate=True)
+
+        max_y = _compute_page_content_bottom(long_pg)
+        final_h = out_h
+        if 200.0 < max_y < out_h - bottom_pad_pt - 8.0:
+            final_h = round(max_y + bottom_pad_pt, 1)
+
+        if final_h < out_h - 1.0:
+            clean_doc = fitz.open()
+            try:
+                clean_pg = clean_doc.new_page(width=out_w, height=final_h)
+                clip_rc = fitz.Rect(0, 0, out_w, final_h)
+                clean_pg.show_pdf_page(clip_rc, tmp_doc, 0, clip=clip_rc)
+                baked_bytes = clean_doc.tobytes(garbage=2, deflate=True)
+            finally:
+                clean_doc.close()
+        else:
+            baked_bytes = tmp_doc.tobytes(garbage=2, deflate=True)
     finally:
         tmp_doc.close()
 
