@@ -851,11 +851,136 @@ html[data-surface="flat"] .apple-chrome {
 
 .katex-inline-chip {
   display: inline-block;
-  vertical-align: -0.06em;
-  margin-inline: 0.18em;
+  vertical-align: -0.05em;
+  margin-inline: 0.14em;
 }
 .katex {
-  font-size: 1.02em;
+  font-size: 1.03em;
+}
+.katex-display {
+  margin: 0.25em 0 !important;
+}
+
+/* ==========================================================================
+ * 教材级排版与固定四色语义系统（Textbook Typography & Semantic Coding）
+ * - 正文行宽控制在约 38~42 个汉字（41em @ 16.5px），行距 1.72
+ * - 蓝色：已知条件 / 符号前提
+ * - 绿色：物理判断 / 量纲核验
+ * - 红色：易错点（文末单独成框）
+ * - 黑体：小节标题与最终结论
+ * ========================================================================== */
+.dt-tb-prose {
+  font-size: 16.5px;
+  line-height: 1.72;
+  max-inline-size: 41em;
+  color: var(--ink-1);
+}
+.dt-tb-prose-secondary {
+  font-size: 16px;
+  line-height: 1.72;
+  max-inline-size: 42em;
+  color: var(--ink-2);
+}
+
+.dt-math-display {
+  margin-block: 0.65rem;
+  padding: 0.7rem 1rem;
+  border-radius: var(--r-md);
+  background: var(--surface-group);
+  border: none;
+  overflow-x: auto;
+  text-align: center;
+  color: var(--ink-1);
+}
+
+.dt-math-step {
+  margin-block: 0.4rem;
+  padding: 0.25rem 0 0.25rem 0.75rem;
+  background: transparent;
+  border: none;
+  overflow-x: auto;
+  color: var(--ink-1);
+}
+.dt-math-step .katex-display {
+  text-align: left !important;
+  margin: 0.15em 0 !important;
+}
+.dt-math-step .katex-display > .katex {
+  text-align: left !important;
+}
+
+/* 1. 已知条件、所求目标与定义符号：无边框浅底分区，避免卡片套卡片 */
+.dt-sem-given {
+  background: var(--surface-group);
+  border: none;
+  border-radius: var(--r-md);
+  padding: 0.75rem 1rem;
+}
+.dt-sem-given-label {
+  color: #0062CC;
+  font-weight: 600;
+}
+html.dark .dt-sem-given-label {
+  color: #7CC0FF;
+}
+
+/* 2. 物理判断与几何核验：内联正文标签，不再额外套色块容器 */
+.dt-sem-judgment {
+  background: transparent;
+  border: none;
+  padding: 0.1rem 0;
+}
+.dt-sem-judgment-label {
+  color: #047857;
+  font-weight: 600;
+}
+html.dark .dt-sem-judgment-label {
+  color: #6EE7B7;
+}
+
+/* 3. 红色语义：仅在确需提醒时保留一处易错提示框 */
+.dt-sem-pitfall {
+  border-inline-start: 3px solid #E11D48;
+  background: color-mix(in oklab, #E11D48 5%, var(--surface-raised));
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+  padding: 0.65rem 0.95rem;
+}
+.dt-sem-pitfall-label {
+  color: #BE123C;
+  font-weight: 600;
+}
+html.dark .dt-sem-pitfall {
+  border-inline-start-color: #FB7185;
+  background: color-mix(in oklab, #FB7185 10%, var(--surface-raised));
+}
+html.dark .dt-sem-pitfall-label {
+  color: #FDA4AF;
+}
+
+/* 容器自适应双栏网格（用于「已知 / 所求」与「情形甲 / 情形乙」对称版式） */
+.dt-cq-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem;
+}
+@media (min-width: 768px) {
+  .dt-cq-two-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+}
+@supports (container-type: inline-size) {
+  @media (min-width: 768px) {
+    .dt-cq-two-col {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @container (min-width: 580px) {
+    .dt-cq-two-col {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+    }
+  }
 }
 
 .cq-pane {

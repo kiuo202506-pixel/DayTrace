@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import {
   BookMarked,
   BookOpen,
+  Camera,
   Check,
   ChevronRight,
   Compass,
@@ -12,8 +13,10 @@ import {
   FileText,
   FolderOpen,
   Layers,
+  Lightbulb,
   Loader2,
   Plus,
+  RefreshCw,
   Sparkles,
   Target,
   X,
@@ -27,8 +30,18 @@ import {
 import { formatDurationClock } from '../api';
 import { daylightBackground, identityColor } from '../identity';
 import { SubjectEmblem } from './BrandIcons';
-import { CuteWordSticker } from './CuteWordSticker';
-import { InlineMathText, KatexBlock } from './StudyNotesPanel';
+import {
+  ComparisonCasesGrid,
+  GivenFindBox,
+  InlineMathText,
+  KatexBlock,
+  MathProseBlock,
+  SchematicDiagramBox,
+  SemanticJudgmentBox,
+  SemanticPitfallBox,
+  StructuredStepsList,
+  TeacherNoteDisclosure,
+} from './StudyNotesPanel';
 
 interface StudyHubViewProps {
   hub: StudyHubOverview;
@@ -44,8 +57,11 @@ interface StudyHubViewProps {
     item: StudyGlossaryItem & { subject_name: string; session_id: string; record_date: string }
   ) => void;
   onExportSubjectMd: (subjectName: string) => void;
+  onExportSubjectPdf?: (subjectName: string) => Promise<void>;
   onExportLessonPlanMd?: (planId: string) => void;
+  onExportLessonPlanPdf?: (planId: string, includeAnswers?: boolean) => Promise<void>;
   onSaveSubjectResources?: (subjectName: string, folderPaths: string[], notes: string) => Promise<void>;
+  onRescanSubjectResources?: (subjectName: string) => Promise<void>;
   onOpenImportStudy: (presetSubject?: string, presetTemplate?: string) => void;
   onOpenDayCourseBoard?: (recordDate: string) => void;
   onEnterDemoMode?: () => void;
@@ -96,6 +112,10 @@ const ROLE_LABEL_MAP: Record<string, { label: string; cls: string }> = {
     label: '参考资料',
     cls: 'bg-[var(--surface-raised)] text-[var(--ink-secondary)]',
   },
+  board_photo: {
+    label: '课堂板书',
+    cls: 'bg-emerald-500/14 text-emerald-700 dark:text-emerald-300',
+  },
 };
 
 type SubTabKey =
@@ -119,8 +139,11 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
   onOpenVocabBook,
   onAddVocabFromHub,
   onExportSubjectMd,
+  onExportSubjectPdf,
   onExportLessonPlanMd,
+  onExportLessonPlanPdf,
   onSaveSubjectResources,
+  onRescanSubjectResources,
   onOpenImportStudy,
   onOpenDayCourseBoard,
   onEnterDemoMode,
@@ -144,6 +167,8 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
   const [folderDraft, setFolderDraft] = useState('');
   const [resourceNotesDraft, setResourceNotesDraft] = useState('');
   const [savingResources, setSavingResources] = useState(false);
+  const [rescanningResources, setRescanningResources] = useState(false);
+  const [exportingPdfKey, setExportingPdfKey] = useState<string>('');
 
   // Active lesson plan selection when multiple versions exist
   const [selectedReviewId, setSelectedReviewId] = useState<string>('');
@@ -233,24 +258,36 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
     setResourceEditorOpen(true);
   };
 
+  const formatPlanSwitcherLabel = (pl: StudyLessonPlan) => {
+    const raw = (pl.title || '')
+      .replace(/复习与靶向刷题集?|阶段复习教案?|预习导读教案?|下讲预习教案?/g, '')
+      .replace(/^[：:·\-\s]+/, '')
+      .replace(/\s*[：:]\s*/g, ' · ')
+      .trim();
+    const shortTxt = raw.length > 20 ? `${raw.slice(0, 19)}…` : raw;
+    return shortTxt ? `${shortTxt} (V${pl.version_no})` : `V${pl.version_no}`;
+  };
+
   const buildAgentPlanPrompt = (mode: 'review' | 'preview') => {
     const resFiles = activeResource?.indexed_files || [];
+    const docOnly = resFiles.filter((f) => f.role !== 'board_photo');
+    const boardCnt = resFiles.length - docOnly.length;
     const resDesc =
       resFiles.length > 0
-        ? `已绑定的 ${resFiles.length} 份外部资料（${resFiles.map((f) => f.name).join('、')}）`
+        ? `已绑定的 ${docOnly.length} 份教材课件（${docOnly.map((f) => f.name).join('、')}）${boardCnt > 0 ? `及 ${boardCnt} 张课堂板书实拍` : ''}`
         : '本科目关联课件与笔记资料';
     if (mode === 'review') {
       return (
-        `请使用 daytrace 工具为《${activeSubject}》生成或更新一份【阶段复习与靶向刷题教案】：\n` +
+        `请使用 daytrace 工具为《${activeSubject}》生成或更新一份【渐进式白话复习与靶向刷题教案】：\n` +
         `1. 调用 \`daytrace(action="lesson_context", q="${activeSubject}")\` 拉取《${activeSubject}》全部已授课堂讲义与 ${resDesc}；\n` +
-        `2. 结合课堂高频考点、官方教材/习题册与高分参考笔记，串联核心知识框架，并编写 8~10 道覆盖随堂小测与期中期末必考题型的靶向练习题（含审题提示、分步 KaTeX 解答与扣分防坑）；\n` +
+        `2. 严禁压缩跳步：每个知识模块先写 \`intuition\`（实物直觉比喻 + 可选 \`svg_diagram\` 受力/几何图）与 \`symbols\`（符号含义与单位），再给公式与 \`mini_example\`；8~10 道刷题每题先给 \`concept_recap\`（原理回顾），\`solution_steps\` 逐行展开建系、三角代值与叉积手算绝不跳步；\n` +
         `3. 调用 \`daytrace(action="writeback_lesson_plan", payload={...})\`（\`plan_type="review"\`）写回学习模块。`
       );
     }
     return (
-      `请使用 daytrace 工具为《${activeSubject}》生成或更新一份【后续章节预习导读教案】：\n` +
+      `请使用 daytrace 工具为《${activeSubject}》生成或更新一份【后续章节白话预习导读教案】：\n` +
       `1. 调用 \`daytrace(action="lesson_context", q="${activeSubject}")\` 查看当前已讲进度，并直接读取 ${resDesc} 的后续章节与参考笔记重点；\n` +
-      `2. 梳理下一阶段即将讲授的核心概念、外教常用符号/英法双语术语对照、定理推导主线与参考笔记划重点预警；\n` +
+      `2. 用零门槛大白话梳理下一阶段核心概念（配 \`intuition\` 直觉比喻、\`svg_diagram\` 示意图、\`symbols\` 符号逐个认脸与英法术语对照），并附 3~4 道不跳步热身小题；\n` +
       `3. 调用 \`daytrace(action="writeback_lesson_plan", payload={...})\`（\`plan_type="preview"\`）写回学习模块。`
     );
   };
@@ -327,9 +364,13 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                 const pendingHwCount = fullHub.assignments.filter(
                   (a) => a.subject_name === sb.subject_name && !doneMap[a.id]
                 ).length;
-                const refCnt =
-                  sb.resource_file_count ??
-                  ((fullHub.subject_resources || {})[sb.subject_name]?.indexed_files?.length || 0);
+                const subjIndexed = (fullHub.subject_resources || {})[sb.subject_name]?.indexed_files || [];
+                const subjBoardCnt = subjIndexed.filter((f) => f.role === 'board_photo').length;
+                const subjDocCnt =
+                  subjIndexed.length > 0
+                    ? subjIndexed.length - subjBoardCnt
+                    : sb.resource_file_count || 0;
+                const refCnt = subjDocCnt + subjBoardCnt;
                 const stats: [string, number][] =
                   tpl === 'language'
                     ? [
@@ -377,10 +418,16 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
 
                     {(refCnt > 0 || sb.has_review_plan || sb.has_preview_plan) && (
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        {refCnt > 0 && (
+                        {subjDocCnt > 0 && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-1)] border border-[var(--line)] px-2 py-0.5 font-medium text-[var(--ink-secondary)]">
                             <FolderOpen className="w-3 h-3 text-[var(--accent-ink)]" />
-                            <span>外部资料 {refCnt}</span>
+                            <span>教材课件 {subjDocCnt}</span>
+                          </span>
+                        )}
+                        {subjBoardCnt > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
+                            <Camera className="w-3 h-3" />
+                            <span>板书 {subjBoardCnt}张</span>
                           </span>
                         )}
                         {sb.has_review_plan && (
@@ -437,6 +484,10 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
   const totalDurMs = hub.lectures.reduce((acc, l) => acc + (l.speech_duration_ms || l.duration_ms), 0);
   const badge = TEMPLATE_BADGE_MAP[activeTpl] || TEMPLATE_BADGE_MAP.math_physics;
   const indexedFiles = activeResource?.indexed_files || [];
+  const docFilesWithIdx = indexedFiles
+    .map((file, origIdx) => ({ file, origIdx }))
+    .filter(({ file }) => file.role !== 'board_photo');
+  const boardFilesCount = indexedFiles.length - docFilesWithIdx.length;
   const reviewDrillCount = activeReviewPlan?.practice_items?.length || 0;
 
   const allSubjectTabs: { id: SubTabKey; label: string; count?: string; show: boolean }[] = [
@@ -501,7 +552,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
         className="pointer-events-none absolute inset-x-0 top-0 h-[320px]"
         style={{ background: daylightBackground() }}
       />
-      <div className="relative mx-auto max-w-[980px] px-5 sm:px-8 pt-6 sm:pt-8 pb-24">
+      <div className="relative cq-pane mx-auto max-w-[1040px] px-5 sm:px-8 pt-6 sm:pt-8 pb-24">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0 flex items-center gap-3.5">
             <SubjectEmblem name={activeSubject} size="lg" />
@@ -513,7 +564,13 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                 {indexedFiles.length > 0 && (
                   <>
                     {' '}
-                    · 已关联 <span className="font-mono-tabular">{indexedFiles.length}</span> 份外部教材与笔记
+                    · 已关联 <span className="font-mono-tabular">{docFilesWithIdx.length}</span> 份教材课件
+                    {boardFilesCount > 0 && (
+                      <>
+                        {' '}
+                        + <span className="font-mono-tabular">{boardFilesCount}</span> 张课堂板书
+                      </>
+                    )}
                   </>
                 )}
               </p>
@@ -534,10 +591,32 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                 </span>
               </button>
             )}
+            {hub.lectures.length > 0 && onExportSubjectPdf && !demoMode && (
+              <button
+                type="button"
+                disabled={exportingPdfKey === `subj_${activeSubject}`}
+                onClick={async () => {
+                  setExportingPdfKey(`subj_${activeSubject}`);
+                  try {
+                    await onExportSubjectPdf(activeSubject);
+                  } finally {
+                    setExportingPdfKey('');
+                  }
+                }}
+                className="btn-primary !h-8 !text-[12px]"
+              >
+                {exportingPdfKey === `subj_${activeSubject}` ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : (
+                  <FileDown className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{exportingPdfKey === `subj_${activeSubject}` ? '生成长PDF中…' : '导出全科长PDF'}</span>
+              </button>
+            )}
             {hub.lectures.length > 0 && (
               <button type="button" onClick={() => onExportSubjectMd(activeSubject)} className="btn-secondary !h-8 !text-[12px]">
-                <FileDown className="w-3.5 h-3.5 shrink-0" />
-                <span>导出汇总</span>
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>导出MD</span>
               </button>
             )}
             <button
@@ -569,36 +648,57 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
             </div>
 
             {onSaveSubjectResources && !demoMode && (
-              <button
-                type="button"
-                onClick={() => (resourceEditorOpen ? setResourceEditorOpen(false) : openResourceEditor())}
-                className="btn-ghost !h-7 !px-2.5 !text-[12px]"
-              >
-                {resourceEditorOpen ? (
-                  <>
-                    <X className="w-3.5 h-3.5" />
-                    <span>收起</span>
-                  </>
-                ) : (
-                  <>
-                    <FolderOpen className="w-3.5 h-3.5" />
-                    <span>{indexedFiles.length > 0 ? '管理资料目录' : '绑定资料文件夹'}</span>
-                  </>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onRescanSubjectResources && (activeResource?.folder_paths?.length || 0) > 0 && (
+                  <button
+                    type="button"
+                    disabled={rescanningResources}
+                    onClick={async () => {
+                      setRescanningResources(true);
+                      try {
+                        await onRescanSubjectResources(activeSubject);
+                      } finally {
+                        setRescanningResources(false);
+                      }
+                    }}
+                    title="重新扫描已绑定的资料目录，提取新放入的课件页码大纲与板书供 Agent 输出讲义参考"
+                    className="btn-secondary !h-7 !px-2.5 !text-[12px]"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${rescanningResources ? 'animate-spin' : ''}`} />
+                    <span>{rescanningResources ? '正在识别…' : '刷新识别'}</span>
+                  </button>
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => (resourceEditorOpen ? setResourceEditorOpen(false) : openResourceEditor())}
+                  className="btn-ghost !h-7 !px-2.5 !text-[12px]"
+                >
+                  {resourceEditorOpen ? (
+                    <>
+                      <X className="w-3.5 h-3.5" />
+                      <span>收起</span>
+                    </>
+                  ) : (
+                    <>
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>{indexedFiles.length > 0 ? '管理资料目录' : '绑定资料文件夹'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
             )}
           </div>
 
           {indexedFiles.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {indexedFiles.map((file, fIdx) => {
+            <div className="flex flex-wrap items-center gap-2">
+              {docFilesWithIdx.map(({ file, origIdx }) => {
                 const roleMeta = ROLE_LABEL_MAP[file.role] || ROLE_LABEL_MAP.reference;
                 const previewHref = demoMode
                   ? undefined
-                  : `/api/study/resources/file?subject=${encodeURIComponent(activeSubject)}&index=${fIdx}`;
+                  : `/api/study/resources/file?subject=${encodeURIComponent(activeSubject)}&index=${origIdx}`;
                 return (
                   <a
-                    key={`${file.name}_${fIdx}`}
+                    key={`${file.name}_${origIdx}`}
                     href={previewHref}
                     target={previewHref ? '_blank' : undefined}
                     rel={previewHref ? 'noreferrer' : undefined}
@@ -622,6 +722,14 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                   </a>
                 );
               })}
+
+              {boardFilesCount > 0 && (
+                <span className="inline-flex items-center gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-1.5 text-[12.5px] text-emerald-700 dark:text-emerald-300">
+                  <Camera className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-semibold">课堂板书实拍 {boardFilesCount} 张</span>
+                  <span className="text-[11.5px] opacity-80">供 Agent 跨资料校对讲义</span>
+                </span>
+              )}
             </div>
           )}
 
@@ -723,9 +831,10 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                         ['词汇短语', lec.vocab_count],
                       ]
                     : ([
-                        ['必考防坑', lec.exam_signal_count],
+                        ...((lec.concept_count || 0) > 0 ? [['概念讲透', lec.concept_count || 0] as [string, number]] : []),
                         ['公式', lec.formula_count],
                         ['例题', lec.example_count],
+                        ['防坑', lec.exam_signal_count],
                         ...(lec.vocab_count > 0 ? [['专业词', lec.vocab_count] as [string, number]] : []),
                       ] as [string, number][]);
                   return (
@@ -771,14 +880,38 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
               </div>
             ) : subTab === 'review' ? (
               /* ===================== 复习教案与靶向刷题训练场 ===================== */
-              activeReviewPlan ? (
+               activeReviewPlan ? (
                 <div className="space-y-8">
+                  {reviewPlans.length > 1 && (
+                    <div
+                      role="tablist"
+                      aria-label="选择章节复习教案"
+                      className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-b border-[var(--line)] pb-1"
+                    >
+                      {reviewPlans.map((pl) => {
+                        const selected = pl.id === activeReviewPlan.id;
+                        return (
+                          <button
+                            key={pl.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={selected}
+                            onClick={() => setSelectedReviewId(pl.id)}
+                            className="relative shrink-0 h-8 px-3 rounded-t-lg text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)] cursor-pointer transition-colors aria-selected:text-[var(--accent-ink)] aria-selected:after:content-[''] aria-selected:after:absolute aria-selected:after:inset-x-2 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-[var(--accent)]"
+                          >
+                            {formatPlanSwitcherLabel(pl)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   <div className="rounded-2xl bg-[var(--surface-1)] border border-[var(--line)] p-4 sm:p-5 space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-tint)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--accent-ink)]">
-                            <Target className="w-3.5 h-3.5" />
+                            <Target className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>复习与靶向刷题教案 · V{activeReviewPlan.version_no}</span>
                           </span>
                           {activeReviewPlan.scope_label && (
@@ -791,21 +924,6 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        {reviewPlans.length > 1 &&
-                          reviewPlans.map((pl) => (
-                            <button
-                              key={pl.id}
-                              type="button"
-                              onClick={() => setSelectedReviewId(pl.id)}
-                              className={`h-7 px-2 rounded-lg text-[12px] font-mono-tabular cursor-pointer ${
-                                pl.id === activeReviewPlan.id
-                                  ? 'bg-[var(--surface-selected)] font-semibold text-[var(--ink-primary)]'
-                                  : 'text-[var(--ink-tertiary)] hover:bg-[var(--surface-hover)]'
-                              }`}
-                            >
-                              V{pl.version_no}
-                            </button>
-                          ))}
                         <button
                           type="button"
                           onClick={async () => {
@@ -817,21 +935,63 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                           <Copy className="w-3.5 h-3.5" />
                           <span>让 Agent 更新题库</span>
                         </button>
+                        {onExportLessonPlanPdf && !demoMode && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={exportingPdfKey === `${activeReviewPlan.id}_full`}
+                              onClick={async () => {
+                                setExportingPdfKey(`${activeReviewPlan.id}_full`);
+                                try {
+                                  await onExportLessonPlanPdf(activeReviewPlan.id, true);
+                                } finally {
+                                  setExportingPdfKey('');
+                                }
+                              }}
+                              className="btn-primary !h-7 !px-2.5 !text-[12px]"
+                            >
+                              {exportingPdfKey === `${activeReviewPlan.id}_full` ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <FileDown className="w-3.5 h-3.5" />
+                              )}
+                              <span>导出长PDF</span>
+                            </button>
+                            {(activeReviewPlan.practice_items?.length || 0) > 0 && (
+                              <button
+                                type="button"
+                                disabled={exportingPdfKey === `${activeReviewPlan.id}_blank`}
+                                onClick={async () => {
+                                  setExportingPdfKey(`${activeReviewPlan.id}_blank`);
+                                  try {
+                                    await onExportLessonPlanPdf(activeReviewPlan.id, false);
+                                  } finally {
+                                    setExportingPdfKey('');
+                                  }
+                                }}
+                                title="导出隐去解析与答案的空白题卷长PDF，适合导入平板手写限时模考"
+                                className="btn-secondary !h-7 !px-2.5 !text-[12px]"
+                              >
+                                <span>空白题卷PDF</span>
+                              </button>
+                            )}
+                          </>
+                        )}
                         {onExportLessonPlanMd && (
                           <button
                             type="button"
                             onClick={() => onExportLessonPlanMd(activeReviewPlan.id)}
                             className="btn-secondary !h-7 !px-2.5 !text-[12px]"
                           >
-                            <FileDown className="w-3.5 h-3.5" />
-                            <span>导出教案</span>
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>MD</span>
                           </button>
                         )}
                       </div>
                     </div>
 
                     {activeReviewPlan.summary && (
-                      <p className="text-[13.5px] leading-[22px] text-[var(--ink-secondary)]">
+                      <p className="text-[14px] leading-[23px] text-[var(--ink-secondary)]">
                         <InlineMathText text={activeReviewPlan.summary} />
                       </p>
                     )}
@@ -851,62 +1011,90 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                     )}
                   </div>
 
-                  {/* 1. 核心知识串联模块 */}
+                   {/* 1. 核心知识串联模块（统一教材排版与四色语义） */}
                   {(activeReviewPlan.sections?.length || 0) > 0 && (
-                    <section className="space-y-4">
-                      <h3 className="dt-section-title flex items-baseline">
-                        核心知识脉络串联
-                        <span className="dt-count">{activeReviewPlan.sections.length}</span>
+                    <section className="space-y-6">
+                      <h3 className="text-[18px] leading-[26px] font-semibold text-[var(--ink-primary)] flex items-baseline border-b border-[var(--line)] pb-2.5">
+                        核心知识梳理
+                        <span className="dt-count ml-2">{activeReviewPlan.sections.length}</span>
                       </h3>
-                      <div className="space-y-4">
+                      <div className="space-y-7">
                         {activeReviewPlan.sections.map((sec, idx) => (
                           <div
                             key={idx}
-                            className="rounded-2xl bg-[var(--surface-1)] border border-[var(--line)] p-4 space-y-2.5"
+                            className="rounded-2xl bg-[var(--surface-1)] border border-[var(--line)] p-5 sm:p-7 space-y-5"
                           >
-                            <div className="flex flex-wrap items-baseline justify-between gap-2">
-                              <div className="text-[15px] font-semibold text-[var(--ink-primary)]">
+                            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] pb-3">
+                              <h4 className="text-[17.5px] leading-[26px] font-semibold text-[var(--ink-primary)]">
                                 <span className="font-mono-tabular text-[var(--ink-tertiary)] mr-2">{idx + 1}.</span>
                                 <InlineMathText text={sec.title} />
-                              </div>
+                              </h4>
                               {sec.source_ref && (
-                                <span className="rounded-md bg-[var(--surface-raised)] border border-[var(--line)] px-2 py-0.5 text-[11px] font-mono-tabular text-[var(--ink-secondary)]">
+                                <span className="text-[12px] font-mono-tabular text-[var(--ink-tertiary)]">
                                   {sec.source_ref}
                                 </span>
                               )}
                             </div>
 
-                            {sec.summary && (
-                              <p className="text-[13.5px] leading-[22px] text-[var(--ink-secondary)]">
-                                <InlineMathText text={sec.summary} />
+                            {sec.core_question && (
+                              <p className="dt-tb-prose font-medium">
+                                <InlineMathText text={sec.core_question} />
                               </p>
                             )}
 
+                            {sec.svg_diagram && <SchematicDiagramBox svg={sec.svg_diagram} caption={sec.svg_caption} />}
+
+                            {sec.intuition && <MathProseBlock text={sec.intuition} className="dt-tb-prose" />}
+
+                            {sec.summary && <MathProseBlock text={sec.summary} className="dt-tb-prose-secondary" />}
+
                             {sec.formula_latex && (
-                              <div className="rounded-xl bg-[var(--surface-group)] px-4 py-3.5 text-center text-[16px]">
+                              <div className="dt-math-display text-[17px]">
                                 <KatexBlock latex={sec.formula_latex} displayMode />
                               </div>
                             )}
 
+                            {(sec.symbols?.length || 0) > 0 && (
+                              <div className="dt-sem-given space-y-1.5">
+                                <div className="text-[13px] dt-sem-given-label">符号与前提说明</div>
+                                <ul className="space-y-1.5 text-[15px] leading-[1.68] text-[var(--ink-primary)]">
+                                  {sec.symbols!.map((sym, sIdx) => (
+                                    <li key={sIdx} className="grid grid-cols-[14px_minmax(0,1fr)] items-baseline">
+                                      <span className="dt-sem-given-label select-none">·</span>
+                                      <span>
+                                        <InlineMathText text={sym} />
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {(sec.structured_steps?.length || 0) > 0 && (
+                              <StructuredStepsList structuredSteps={sec.structured_steps} />
+                            )}
+
                             {(sec.key_points?.length || 0) > 0 && (
-                              <ul className="space-y-1 text-[13.5px] leading-[22px] text-[var(--ink-primary)]">
+                              <ul className="space-y-2 dt-tb-prose">
                                 {sec.key_points!.map((kp, kIdx) => (
-                                  <li key={kIdx} className="grid grid-cols-[16px_minmax(0,1fr)]">
-                                    <span className="text-[var(--accent-ink)] font-bold">·</span>
-                                    <span>
-                                      <InlineMathText text={kp} />
-                                    </span>
+                                  <li key={kIdx} className="grid grid-cols-[16px_minmax(0,1fr)] items-baseline">
+                                    <span className="text-[var(--ink-tertiary)] select-none">·</span>
+                                    <MathProseBlock text={kp} className="dt-tb-prose-secondary" />
                                   </li>
                                 ))}
                               </ul>
                             )}
 
-                            {sec.pitfall && (
-                              <div className="text-[13px] leading-[21px] text-[var(--ink-secondary)] pt-0.5">
-                                <span className="dt-cute-inline-tag mr-1.5">防坑</span>
-                                <InlineMathText text={sec.pitfall} />
-                              </div>
+                            {(sec.physical_judgment || sec.mini_example) && (
+                              <SemanticJudgmentBox
+                                label={sec.physical_judgment ? '物理判断' : '算例核验'}
+                                text={sec.physical_judgment || sec.mini_example}
+                              />
                             )}
+
+                            {sec.pitfall && <SemanticPitfallBox text={sec.pitfall} />}
+
+                            {sec.teacher_note && <TeacherNoteDisclosure note={sec.teacher_note} />}
                           </div>
                         ))}
                       </div>
@@ -985,32 +1173,30 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                           return (
                             <div
                               key={drill.id || dIdx}
-                              className="rounded-2xl bg-[var(--surface-1)] border border-[var(--line)] p-4 sm:p-5 space-y-3"
+                              className="rounded-2xl bg-[var(--surface-1)] border border-[var(--line)] p-5 sm:p-7 space-y-4"
                             >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-mono-tabular text-[12.5px] font-bold text-[var(--ink-primary)]">
-                                    题 {dIdx + 1}
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  <span className="font-mono-tabular text-[14px] font-semibold text-[var(--ink-primary)]">
+                                    题 {String(dIdx + 1).padStart(2, '0')}
                                   </span>
-                                  <CuteWordSticker
-                                    text={drill.difficulty || '必考'}
-                                    tone={
+                                  <span
+                                    className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11.5px] font-semibold ${
                                       (drill.difficulty || '').includes('拔高') || (drill.difficulty || '').includes('易错')
-                                        ? 'danger'
-                                        : (drill.difficulty || '').includes('必')
-                                        ? 'amber'
-                                        : 'accent'
-                                    }
-                                    compact
-                                  />
+                                        ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/25'
+                                        : 'bg-[var(--accent-tint)] text-[var(--accent-ink)] border-transparent'
+                                    }`}
+                                  >
+                                    {drill.difficulty || '核心题'}
+                                  </span>
                                   {drill.kind && (
-                                    <span className="rounded-md bg-[var(--surface-raised)] px-2 py-0.5 text-[11.5px] text-[var(--ink-secondary)]">
+                                    <span className="text-[13px] font-medium text-[var(--ink-secondary)]">
                                       {drill.kind}
                                     </span>
                                   )}
                                   {drill.source_ref && (
-                                    <span className="rounded-md bg-[var(--surface-raised)] border border-[var(--line)] px-2 py-0.5 text-[11px] font-mono-tabular text-[var(--ink-secondary)]">
-                                      {drill.source_ref}
+                                    <span className="text-[12px] font-mono-tabular text-[var(--ink-tertiary)]">
+                                      · {drill.source_ref}
                                     </span>
                                   )}
                                 </div>
@@ -1025,12 +1211,18 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                                 </button>
                               </div>
 
-                              <div className="text-[14.5px] leading-[24px] text-[var(--ink-primary)]">
-                                <InlineMathText text={drill.question} />
-                              </div>
+                              <MathProseBlock text={drill.question} className="dt-tb-prose" />
+
+                              {drill.svg_diagram && (
+                                <SchematicDiagramBox svg={drill.svg_diagram} caption={drill.svg_caption} />
+                              )}
+
+                              {(drill.given || drill.find) && (
+                                <GivenFindBox given={drill.given} find={drill.find} />
+                              )}
 
                               {(drill.options?.length || 0) > 0 && (
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                                <div className="dt-cq-two-col pt-0.5">
                                   {drill.options!.map((opt, oIdx) => {
                                     const chosen = pickedOpt === oIdx;
                                     return (
@@ -1038,10 +1230,10 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                                         key={oIdx}
                                         type="button"
                                         onClick={() => setPickedOptionMap((p) => ({ ...p, [mKey]: oIdx }))}
-                                        className={`text-left rounded-xl px-3 py-2 text-[13px] leading-[20px] border transition-colors cursor-pointer ${
+                                        className={`text-left rounded-xl px-3.5 py-2.5 text-[14.5px] leading-[1.6] border transition-colors cursor-pointer ${
                                           chosen
                                             ? 'bg-[var(--accent-tint)] border-[var(--accent)] text-[var(--ink-primary)] font-medium'
-                                            : 'bg-[var(--surface-raised)]/70 border-[var(--line)] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'
+                                            : 'bg-[var(--bg-canvas)] border-[var(--line)] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'
                                         }`}
                                       >
                                         <InlineMathText text={opt} />
@@ -1052,7 +1244,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                               )}
 
                               {drill.hint && (
-                                <div className="text-[12.5px] leading-[20px] text-[var(--ink-tertiary)]">
+                                <div className="text-[14px] leading-[1.65] text-[var(--ink-tertiary)] max-w-[42em]">
                                   审题提示：<InlineMathText text={drill.hint} />
                                 </div>
                               )}
@@ -1063,48 +1255,51 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                                   const el = e.currentTarget;
                                   setOpenDrillMap((prev) => ({ ...prev, [mKey]: el.open }));
                                 }}
-                                className="dt-disclosure pt-2 border-t border-[var(--line)]"
+                                className="dt-disclosure pt-2.5 border-t border-[var(--line)]"
                               >
-                                <summary className="text-[13px] font-semibold text-[var(--accent-ink)] py-1">
-                                  查看标准分步推导与判卷防坑
+                                <summary className="text-[14px] font-semibold text-[var(--accent-ink)] py-1">
+                                  查看标准分步推导与结论
                                 </summary>
-                                <div className="pt-3 space-y-3">
-                                  {(drill.solution_steps?.length || 0) > 0 && (
-                                    <ol className="space-y-1.5">
-                                      {drill.solution_steps.map((st, sIdx) => (
-                                        <li
-                                          key={sIdx}
-                                          className="grid grid-cols-[22px_minmax(0,1fr)] text-[13.5px] leading-[22px] text-[var(--ink-secondary)]"
-                                        >
-                                          <span className="font-mono-tabular text-[12px] text-[var(--ink-tertiary)]">
-                                            {sIdx + 1}.
-                                          </span>
-                                          <span>
-                                            <InlineMathText text={st.replace(/^步骤\s*\d+[：:.\s]*/, '')} />
-                                          </span>
-                                        </li>
-                                      ))}
-                                    </ol>
+                                <div className="pt-4 space-y-4">
+                                  {drill.concept_recap && (
+                                    <div className="dt-sem-given text-[15px] leading-[1.68] text-[var(--ink-primary)] max-w-[44em]">
+                                      <span className="dt-sem-given-label mr-1.5">已知定理与思路：</span>
+                                      <InlineMathText text={drill.concept_recap} />
+                                    </div>
+                                  )}
+
+                                  {drill.comparison_cases && drill.comparison_cases.length > 0 && (
+                                    <ComparisonCasesGrid cases={drill.comparison_cases} />
+                                  )}
+
+                                  {((drill.structured_steps && drill.structured_steps.length > 0) ||
+                                    (drill.solution_steps && drill.solution_steps.length > 0)) && (
+                                    <StructuredStepsList
+                                      structuredSteps={drill.structured_steps}
+                                      legacySteps={drill.solution_steps}
+                                    />
                                   )}
 
                                   {drill.answer_latex && (
-                                    <div className="rounded-xl bg-[var(--surface-group)] px-4 py-3 text-center text-[15.5px]">
+                                    <div className="dt-math-display text-[16.5px]">
                                       <KatexBlock latex={drill.answer_latex} displayMode />
                                     </div>
                                   )}
 
                                   {drill.answer_text && (
-                                    <div className="text-[13.5px] font-semibold text-[var(--ink-primary)]">
-                                      加框结论：<InlineMathText text={drill.answer_text} />
+                                    <div className="pt-1 dt-tb-prose">
+                                      <strong className="font-semibold text-[var(--ink-primary)] mr-1.5">结论：</strong>
+                                      <InlineMathText text={drill.answer_text} />
                                     </div>
                                   )}
 
-                                  {drill.trap && (
-                                    <div className="text-[13px] leading-[21px] text-[var(--ink-secondary)]">
-                                      <span className="dt-cute-inline-tag mr-1.5">防坑</span>
-                                      <InlineMathText text={drill.trap} />
-                                    </div>
+                                  {drill.physical_check && (
+                                    <SemanticJudgmentBox label="物理判断" text={drill.physical_check} />
                                   )}
+
+                                  {drill.trap && <SemanticPitfallBox text={drill.trap} />}
+
+                                  {drill.teacher_note && <TeacherNoteDisclosure note={drill.teacher_note} />}
                                 </div>
                               </details>
                             </div>
@@ -1176,12 +1371,36 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
               /* ===================== 预习导读教案 ===================== */
               activePreviewPlan ? (
                 <div className="space-y-8">
+                  {previewPlans.length > 1 && (
+                    <div
+                      role="tablist"
+                      aria-label="选择章节预习教案"
+                      className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-b border-[var(--line)] pb-1"
+                    >
+                      {previewPlans.map((pl) => {
+                        const selected = pl.id === activePreviewPlan.id;
+                        return (
+                          <button
+                            key={pl.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={selected}
+                            onClick={() => setSelectedPreviewId(pl.id)}
+                            className="relative shrink-0 h-8 px-3 rounded-t-lg text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)] cursor-pointer transition-colors aria-selected:text-[var(--accent-ink)] aria-selected:after:content-[''] aria-selected:after:absolute aria-selected:after:inset-x-2 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-[var(--accent)]"
+                          >
+                            {formatPlanSwitcherLabel(pl)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   <div className="rounded-2xl bg-[var(--surface-1)] border border-[var(--line)] p-4 sm:p-5 space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/14 px-2.5 py-0.5 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-300">
-                            <Compass className="w-3.5 h-3.5" />
+                            <Compass className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>后续内容预习导读教案 · V{activePreviewPlan.version_no}</span>
                           </span>
                           {activePreviewPlan.scope_label && (
@@ -1194,21 +1413,6 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        {previewPlans.length > 1 &&
-                          previewPlans.map((pl) => (
-                            <button
-                              key={pl.id}
-                              type="button"
-                              onClick={() => setSelectedPreviewId(pl.id)}
-                              className={`h-7 px-2 rounded-lg text-[12px] font-mono-tabular cursor-pointer ${
-                                pl.id === activePreviewPlan.id
-                                  ? 'bg-[var(--surface-selected)] font-semibold text-[var(--ink-primary)]'
-                                  : 'text-[var(--ink-tertiary)] hover:bg-[var(--surface-hover)]'
-                              }`}
-                            >
-                              V{pl.version_no}
-                            </button>
-                          ))}
                         <button
                           type="button"
                           onClick={async () => {
@@ -1220,21 +1424,43 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                           <Copy className="w-3.5 h-3.5" />
                           <span>推进下一章预习</span>
                         </button>
+                        {onExportLessonPlanPdf && !demoMode && (
+                          <button
+                            type="button"
+                            disabled={exportingPdfKey === `${activePreviewPlan.id}_full`}
+                            onClick={async () => {
+                              setExportingPdfKey(`${activePreviewPlan.id}_full`);
+                              try {
+                                await onExportLessonPlanPdf(activePreviewPlan.id, true);
+                              } finally {
+                                setExportingPdfKey('');
+                              }
+                            }}
+                            className="btn-primary !h-7 !px-2.5 !text-[12px]"
+                          >
+                            {exportingPdfKey === `${activePreviewPlan.id}_full` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <FileDown className="w-3.5 h-3.5" />
+                            )}
+                            <span>导出长PDF</span>
+                          </button>
+                        )}
                         {onExportLessonPlanMd && (
                           <button
                             type="button"
                             onClick={() => onExportLessonPlanMd(activePreviewPlan.id)}
                             className="btn-secondary !h-7 !px-2.5 !text-[12px]"
                           >
-                            <FileDown className="w-3.5 h-3.5" />
-                            <span>导出教案</span>
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>MD</span>
                           </button>
                         )}
                       </div>
                     </div>
 
                     {activePreviewPlan.summary && (
-                      <p className="text-[13.5px] leading-[22px] text-[var(--ink-secondary)]">
+                      <p className="text-[14px] leading-[23px] text-[var(--ink-secondary)]">
                         <InlineMathText text={activePreviewPlan.summary} />
                       </p>
                     )}
@@ -1254,61 +1480,89 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                     )}
                   </div>
 
-                  {(activePreviewPlan.sections?.length || 0) > 0 && (
-                    <section className="space-y-4">
-                      <h3 className="dt-section-title flex items-baseline">
-                        后续授课重点与参考笔记提前划重点
-                        <span className="dt-count">{activePreviewPlan.sections.length}</span>
+                   {(activePreviewPlan.sections?.length || 0) > 0 && (
+                    <section className="space-y-6">
+                      <h3 className="text-[18px] leading-[26px] font-semibold text-[var(--ink-primary)] flex items-baseline border-b border-[var(--line)] pb-2.5">
+                        先修概念导读
+                        <span className="dt-count ml-2">{activePreviewPlan.sections.length}</span>
                       </h3>
-                      <div className="space-y-4">
+                      <div className="space-y-7">
                         {activePreviewPlan.sections.map((sec, idx) => (
                           <div
                             key={idx}
-                            className="rounded-2xl bg-[var(--surface-1)] border border-[var(--line)] p-4 sm:p-5 space-y-2.5"
+                            className="rounded-2xl bg-[var(--surface-1)] border border-[var(--line)] p-5 sm:p-7 space-y-5"
                           >
-                            <div className="flex flex-wrap items-baseline justify-between gap-2">
-                              <div className="text-[15.5px] font-semibold text-[var(--ink-primary)]">
+                            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] pb-3">
+                              <h4 className="text-[17.5px] leading-[26px] font-semibold text-[var(--ink-primary)]">
                                 <span className="font-mono-tabular text-[var(--ink-tertiary)] mr-2">{idx + 1}.</span>
                                 <InlineMathText text={sec.title} />
-                              </div>
+                              </h4>
                               {sec.source_ref && (
-                                <span className="rounded-md bg-[var(--surface-raised)] border border-[var(--line)] px-2 py-0.5 text-[11px] font-mono-tabular text-[var(--ink-secondary)]">
+                                <span className="text-[12px] font-mono-tabular text-[var(--ink-tertiary)]">
                                   {sec.source_ref}
                                 </span>
                               )}
                             </div>
 
-                            {sec.summary && (
-                              <p className="text-[13.5px] leading-[22px] text-[var(--ink-secondary)]">
-                                <InlineMathText text={sec.summary} />
+                            {sec.core_question && (
+                              <p className="dt-tb-prose font-medium">
+                                <InlineMathText text={sec.core_question} />
                               </p>
                             )}
 
+                            {sec.svg_diagram && <SchematicDiagramBox svg={sec.svg_diagram} caption={sec.svg_caption} />}
+
+                            {sec.intuition && <MathProseBlock text={sec.intuition} className="dt-tb-prose" />}
+
+                            {sec.summary && <MathProseBlock text={sec.summary} className="dt-tb-prose-secondary" />}
+
                             {sec.formula_latex && (
-                              <div className="rounded-xl bg-[var(--surface-group)] px-4 py-3.5 text-center text-[16px]">
+                              <div className="dt-math-display text-[17px]">
                                 <KatexBlock latex={sec.formula_latex} displayMode />
                               </div>
                             )}
 
+                            {(sec.symbols?.length || 0) > 0 && (
+                              <div className="dt-sem-given space-y-1.5">
+                                <div className="text-[13px] dt-sem-given-label">课堂新符号说明</div>
+                                <ul className="space-y-1.5 text-[15px] leading-[1.68] text-[var(--ink-primary)]">
+                                  {sec.symbols!.map((sym, sIdx) => (
+                                    <li key={sIdx} className="grid grid-cols-[14px_minmax(0,1fr)] items-baseline">
+                                      <span className="dt-sem-given-label select-none">·</span>
+                                      <span>
+                                        <InlineMathText text={sym} />
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {(sec.structured_steps?.length || 0) > 0 && (
+                              <StructuredStepsList structuredSteps={sec.structured_steps} />
+                            )}
+
                             {(sec.key_points?.length || 0) > 0 && (
-                              <ul className="space-y-1.5 text-[13.5px] leading-[22px] text-[var(--ink-primary)]">
+                              <ul className="space-y-2 dt-tb-prose">
                                 {sec.key_points!.map((kp, kIdx) => (
-                                  <li key={kIdx} className="grid grid-cols-[16px_minmax(0,1fr)]">
-                                    <span className="text-emerald-600 dark:text-emerald-400 font-bold">·</span>
-                                    <span>
-                                      <InlineMathText text={kp} />
-                                    </span>
+                                  <li key={kIdx} className="grid grid-cols-[16px_minmax(0,1fr)] items-baseline">
+                                    <span className="text-[var(--ink-tertiary)] select-none">·</span>
+                                    <MathProseBlock text={kp} className="dt-tb-prose-secondary" />
                                   </li>
                                 ))}
                               </ul>
                             )}
 
-                            {sec.pitfall && (
-                              <div className="text-[13px] leading-[21px] text-[var(--ink-secondary)] pt-0.5">
-                                <span className="dt-cute-inline-tag mr-1.5">高能预警</span>
-                                <InlineMathText text={sec.pitfall} />
-                              </div>
+                            {(sec.physical_judgment || sec.mini_example) && (
+                              <SemanticJudgmentBox
+                                label={sec.physical_judgment ? '物理判断' : '算例核验'}
+                                text={sec.physical_judgment || sec.mini_example}
+                              />
                             )}
+
+                            {sec.pitfall && <SemanticPitfallBox text={sec.pitfall} />}
+
+                            {sec.teacher_note && <TeacherNoteDisclosure note={sec.teacher_note} />}
                           </div>
                         ))}
                       </div>
@@ -1316,45 +1570,62 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                   )}
 
                   {(activePreviewPlan.practice_items?.length || 0) > 0 && (
-                    <section className="space-y-3">
-                      <h3 className="dt-section-title flex items-baseline">
-                        课前 10 分钟热身试手
-                        <span className="dt-count">{activePreviewPlan.practice_items.length}</span>
+                    <section className="space-y-5">
+                      <h3 className="text-[18px] leading-[26px] font-semibold text-[var(--ink-primary)] flex items-baseline border-b border-[var(--line)] pb-2.5">
+                        课前预习自测题
+                        <span className="dt-count ml-2">{activePreviewPlan.practice_items.length}</span>
                       </h3>
-                      <div className="space-y-3">
+                      <div className="space-y-5">
                         {activePreviewPlan.practice_items.map((q, qIdx) => (
                           <div
                             key={q.id || qIdx}
-                            className="rounded-2xl bg-[var(--surface-1)] border border-[var(--line)] p-4 space-y-2.5"
+                            className="rounded-2xl bg-[var(--surface-1)] border border-[var(--line)] p-5 sm:p-6 space-y-4"
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[13px] font-semibold text-[var(--ink-primary)]">
-                                热身 {qIdx + 1} · {q.kind || '概念预演'}
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-2.5">
+                              <span className="text-[14.5px] font-semibold text-[var(--ink-primary)]">
+                                预习题 {qIdx + 1} · {q.kind || '概念预演'}
                               </span>
                               {q.source_ref && (
-                                <span className="rounded-md bg-[var(--surface-raised)] border border-[var(--line)] px-2 py-0.5 text-[11px] font-mono-tabular text-[var(--ink-secondary)]">
+                                <span className="text-[12px] font-mono-tabular text-[var(--ink-tertiary)]">
                                   {q.source_ref}
                                 </span>
                               )}
                             </div>
-                            <div className="text-[14px] leading-[23px] text-[var(--ink-primary)]">
-                              <InlineMathText text={q.question} />
-                            </div>
-                            <details className="dt-disclosure pt-1.5 border-t border-[var(--line)]">
-                              <summary className="text-[12.5px] font-semibold text-[var(--accent-ink)] py-0.5">
-                                查看预习推导提示与答案
+                            <MathProseBlock text={q.question} className="dt-tb-prose" />
+                            {q.svg_diagram && <SchematicDiagramBox svg={q.svg_diagram} caption={q.svg_caption} />}
+                            {(q.given || q.find) && <GivenFindBox given={q.given} find={q.find} />}
+                            {q.hint && (
+                              <div className="text-[14px] leading-[1.65] text-[var(--ink-tertiary)] max-w-[42em]">
+                                提示：<InlineMathText text={q.hint} />
+                              </div>
+                            )}
+                            <details className="dt-disclosure pt-2 border-t border-[var(--line)]">
+                              <summary className="text-[13.5px] font-semibold text-[var(--accent-ink)] py-0.5">
+                                查看标准推导与结论
                               </summary>
-                              <div className="pt-2 space-y-2 text-[13px] leading-[21px] text-[var(--ink-secondary)]">
-                                {(q.solution_steps || []).map((st, sIdx) => (
-                                  <div key={sIdx}>
-                                    {sIdx + 1}. <InlineMathText text={st} />
+                              <div className="pt-3.5 space-y-3.5">
+                                {q.concept_recap && (
+                                  <div className="dt-sem-given text-[15px] leading-[1.68] text-[var(--ink-primary)] max-w-[44em]">
+                                    <span className="dt-sem-given-label mr-1.5">已知定义：</span>
+                                    <InlineMathText text={q.concept_recap} />
                                   </div>
-                                ))}
+                                )}
+                                <StructuredStepsList
+                                  structuredSteps={q.structured_steps}
+                                  legacySteps={q.solution_steps}
+                                />
                                 {q.answer_latex && (
-                                  <div className="rounded-xl bg-[var(--surface-group)] px-3 py-2.5 text-center text-[15px]">
+                                  <div className="dt-math-display text-[16px]">
                                     <KatexBlock latex={q.answer_latex} displayMode />
                                   </div>
                                 )}
+                                {q.answer_text && (
+                                  <div className="dt-tb-prose">
+                                    <strong className="font-semibold text-[var(--ink-primary)] mr-1.5">结论：</strong>
+                                    <InlineMathText text={q.answer_text} />
+                                  </div>
+                                )}
+                                {q.trap && <SemanticPitfallBox text={q.trap} />}
                               </div>
                             </details>
                           </div>
@@ -1421,47 +1692,48 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                 </div>
               )
             ) : subTab === 'signals' ? (
-              <div>
-                {hub.exam_signals.map((sig) => (
-                  <div
-                    key={sig.id}
-                    className="grid grid-cols-[68px_minmax(0,1fr)_auto] gap-x-3 py-3.5 border-b border-[var(--line)] last:border-0 items-start"
-                  >
-                    <CuteWordSticker
-                      text={sig.importance}
-                      tone={sig.importance === '必考' ? 'danger' : sig.importance === '高频' ? 'amber' : 'accent'}
-                      compact
-                      className="mt-0.5"
-                    />
-                    <div className="min-w-0 space-y-1">
-                      <div className="text-[14px] leading-[22px] text-[var(--ink-primary)]">
-                        <InlineMathText text={sig.point} />
-                        {sig.source_ref && (
-                          <span className="ml-2 inline-flex items-center rounded-md bg-[var(--surface-1)] border border-[var(--line)] px-1.5 py-0.5 text-[11px] font-mono-tabular text-[var(--ink-secondary)] align-middle">
-                            {sig.source_ref}
-                          </span>
-                        )}
-                      </div>
-                      {sig.pitfall && (
-                        <div className="text-[13px] leading-[21px] text-[var(--ink-secondary)]">
-                          <span className="text-[var(--ink-tertiary)]">↳ </span>
-                          <span className="dt-cute-inline-tag mr-1.5">防坑</span>
-                          <InlineMathText text={sig.pitfall} />
-                        </div>
-                      )}
-                      <div className="text-[12px] text-[var(--ink-tertiary)] truncate">
-                        {sig.record_date.slice(5)} · <InlineMathText text={sig.session_title} />
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenLecture(sig.session_id, activeSubject, sig.start_ms)}
-                      className="time-anchor h-fit mt-0.5"
+              <div className="divide-y divide-[var(--line)]">
+                {hub.exam_signals.map((sig) => {
+                  const badgeCls =
+                    sig.importance === '必考'
+                      ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/25'
+                      : sig.importance === '易错'
+                      ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/25'
+                      : 'bg-[var(--accent-tint)] text-[var(--accent-ink)] border-transparent';
+                  return (
+                    <div
+                      key={sig.id}
+                      className="grid grid-cols-[54px_minmax(0,1fr)_auto] gap-x-3.5 py-4 items-start"
                     >
-                      {sig.time_label}
-                    </button>
-                  </div>
-                ))}
+                      <span
+                        className={`mt-0.5 inline-flex items-center justify-center rounded-md border px-2 py-0.5 text-[12px] font-semibold ${badgeCls}`}
+                      >
+                        {sig.importance}
+                      </span>
+                      <div className="min-w-0 space-y-2">
+                        <div className="dt-tb-prose font-medium">
+                          <InlineMathText text={sig.point} />
+                          {sig.source_ref && (
+                            <span className="ml-2 text-[12px] font-normal font-mono-tabular text-[var(--ink-tertiary)]">
+                              · {sig.source_ref}
+                            </span>
+                          )}
+                        </div>
+                        {sig.pitfall && <SemanticPitfallBox text={sig.pitfall} />}
+                        <div className="text-[12.5px] text-[var(--ink-tertiary)] truncate">
+                          {sig.record_date.slice(5)} · <InlineMathText text={sig.session_title} />
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenLecture(sig.session_id, activeSubject, sig.start_ms)}
+                        className="time-anchor h-fit mt-0.5"
+                      >
+                        {sig.time_label}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             ) : subTab === 'formulas' ? (
               <div className="space-y-8">
@@ -1519,7 +1791,9 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                           {g.phonetic && <span className="text-[12px] text-[var(--ink-tertiary)]">{g.phonetic}</span>}
                           {g.lang_note && <span className="text-[12px] text-[var(--ink-tertiary)]">{g.lang_note}</span>}
                         </div>
-                        <div className="text-[14px] leading-[22px] text-[var(--ink-secondary)]">{g.meaning}</div>
+                        <div className="text-[14px] leading-[22px] text-[var(--ink-secondary)]">
+                          <InlineMathText text={g.meaning} />
+                        </div>
                         {g.collocation && (
                           <div className="text-[13px] leading-[21px] text-[var(--ink-secondary)]">
                             <InlineMathText text={g.collocation} />

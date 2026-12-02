@@ -33,10 +33,14 @@ from .study_hub import (
     SUBJECT_TEMPLATES,
     _sanitize_and_enforce_template,
     build_study_hub_overview,
+    ensure_fresh_subject_resource,
     export_lesson_plan_markdown,
     index_subject_resource_folders,
     infer_fallback_subject,
     infer_subject_template,
+    read_subject_courseware_pages,
+    rescan_subject_resources,
+    sanitize_pedagogy_svg,
 )
 
 # Unicode-escaped forbidden jargon list so source files contain zero literal banned terms
@@ -205,6 +209,12 @@ class AgentUncertainRangeItem(BaseModel):
     note: str
 
 
+class AgentMediaCaptionUpdateItem(BaseModel):
+    media_id: int = 0
+    file_rel_path: str = ""
+    caption: str
+
+
 class AgentStudyWritebackRequest(BaseModel):
     agent_name: str = Field(default="external", description="执行精修的外部 Agent 名称")
     session_title: str = Field(default="", description="可选更新整场批次标题（如 第5讲（下午5-7节）：...）")
@@ -213,13 +223,19 @@ class AgentStudyWritebackRequest(BaseModel):
     subject_template: str = ""
     lecture_title: str = ""
     one_line_takeaway: str
+    learning_roadmap: List[str] = Field(default_factory=list)
+    concept_tutorials: List[Dict[str, Any]] = Field(default_factory=list)
     exam_signals: List[Dict[str, Any]] = Field(default_factory=list)
+    pitfall_table: List[Dict[str, Any]] = Field(default_factory=list)
     formulas_and_theorems: List[Dict[str, Any]] = Field(default_factory=list)
     worked_examples: List[Dict[str, Any]] = Field(default_factory=list)
+    practice_exercises: List[Dict[str, Any]] = Field(default_factory=list)
+    self_check_questions: List[Any] = Field(default_factory=list)
     language_passages: List[Dict[str, Any]] = Field(default_factory=list)
     bilingual_glossary: List[Dict[str, Any]] = Field(default_factory=list)
     assignments_and_deadlines: List[Dict[str, Any]] = Field(default_factory=list)
     study_chapters: List[Dict[str, Any]] = Field(default_factory=list)
+    media_captions: List[AgentMediaCaptionUpdateItem] = Field(default_factory=list, description="可选按 media_id 批量精简更新本场板书照片说明")
     asr_quality_note: str = Field(default="", description="对本场声学转写质量的客观说明及处理策略")
     cross_verified_session_id: str = Field(default="", description="若结合了另一机位录音交叉比对，记录对照批次 ID")
     uncertain_ranges: List[AgentUncertainRangeItem] = Field(default_factory=list, description="杂音过大无法100%还原的时间段诚实标注")
@@ -1186,7 +1202,23 @@ def create_agent_router(
             if float(s.get("rms_db") or -30.0) < -37.5
         ][:40]
 
-        subj_res = db.get_subject_resource(subj) if subj else None
+        subj_res = ensure_fresh_subject_resource(db, subj) if subj else None
+        raw_indexed = (subj_res or {}).get("indexed_files") or []
+        courseware_docs = [f for f in raw_indexed if f.get("role") != "board_photo"]
+        board_folder_files = [f for f in raw_indexed if f.get("role") == "board_photo"]
+
+        data_dir_root = Path(cfg.get("data_dir") or "./data").resolve()
+        sess_board_photos = []
+        for m in (sess.get("media") or []):
+            abs_m = str((data_dir_root / "sessions" / session_id / str(m.get("file_rel_path") or "")).resolve())
+            sess_board_photos.append({
+                "id": m.get("id"),
+                "time_label": m.get("time_label") or "00:00:00",
+                "offset_ms": m.get("offset_ms") or 0,
+                "caption": m.get("caption") or "",
+                "ocr_text": m.get("ocr_text") or "",
+                "abs_path": abs_m,
+            })
 
         return {
             "schema": "daytrace.refine_context.v2",
@@ -1208,7 +1240,13 @@ def create_agent_router(
             "asr_diagnostics": diag,
             "sibling_sessions": sibling_sessions,
             "prior_lectures": prior_lectures,
-            "subject_resources": subj_res,
+            "subject_resources": {
+                **(subj_res or {}),
+                "courseware_docs": courseware_docs,
+                "board_photo_count": len(board_folder_files),
+                "read_pages_endpoint": f"GET /api/agent/study/resource-content?subject={subj}&file_index=0&start_page=1&end_page=15",
+            } if subj_res else None,
+            "session_board_photos": sess_board_photos,
             "personal_focus": focus_anchor,
             "suspect_low_volume_segments": suspect_segments,
             "paragraphs": build_compact_paragraphs(segs) if include_paragraphs else [],
@@ -1216,10 +1254,12 @@ def create_agent_router(
                 "study_endpoint": f"POST /api/agent/sessions/{session_id}/writeback-study (MCP action='writeback_study')",
                 "general_endpoint": f"POST /api/agent/sessions/{session_id}/writeback-general (MCP action='writeback_general')",
                 "merge_endpoint": f"POST /api/agent/sessions/{session_id}/merge-secondary (MCP action='merge_sessions')",
+                "courseware_endpoint": f"GET /api/agent/study/resource-content?subject={subj} (MCP action='read_courseware')",
                 "rules": [
                     "凡属课程学习录音（有 subject_name 或 mode='classroom'），默认采用双产出（analysis_track='both'）：请务必同时写回「学科讲义」(writeback-study) 与「课堂纪要」(writeback-general，传 target_track='both')，绝不可只写讲义漏掉纪要！",
+                    "【强制跨资料引证】subject_resources.courseware_docs 已提供本科目全部绑定课件/习题集/参考笔记的逐页索引 (page_index) 与短卷全文 (full_text_excerpt)，session_board_photos 提供了本堂课按时间挂载的黑板实拍路径。生成讲义前必须对照课件对应页（可调用 read_courseware 读取指定页全文或直接检视 PDF/板书原图），将老师的口述与官方课件符号、原题数值、板书推导严密对齐，并在 source_ref 标注精确页码！",
+                    "【渐进式白话教学五铁律（反天书压缩规范）】① 严禁电报式压缩长句（绝不允许把三四个陌生术语塞进一句话）；② 必须在 concept_tutorials 中按『为什么学它 -> 日常实物直觉画面(+可选 svg_diagram 受力/几何图) -> 公式每个符号与单位逐一认脸 -> 大白话一步不跳推导 -> 10 秒简单数字小试手』从零讲透核心概念；③ 例题 worked_examples 严禁跳步合并计算，必须写清 given/find、svg_diagram、structured_steps 纵向对齐推导、加框结论与 physical_check！",
                     "所有 time_label 必须取自 paragraphs 真实出现的 [HH:MM:SS] 时间戳，严禁编造。",
-                    "若 subject_resources 中已绑定本科目教材、习题集或高分参考笔记 PDF，请直接读取对应资料做多维交叉印证，并在考点、公式、例题的 source_ref 字段标注具体出处（如 'Course material Ch.1 p.12' / 'Tutorial 1.1.4' / '参考笔记 p.10'）。",
                     "通用纪要 (writeback-general) 的 overview、outline_sections.items.points 等所有文字中凡出现数学符号或向量公式，同样必须用 $...$ 包裹以便 KaTeX 渲染。",
                     "若 sibling_sessions 存在同堂双机位备份录音，比对补全漏字后可调用 merge-secondary 将副录音安全归档并合入主录音。",
                     "对杂音过大确实听不清的片段，切勿脑补编造，直接填入 uncertain_ranges 诚实标注时间点与原因。",
@@ -1240,13 +1280,19 @@ def create_agent_router(
             req.lecture_title,
             req.one_line_takeaway,
             req.asr_quality_note,
+            json.dumps(req.learning_roadmap, ensure_ascii=False),
+            json.dumps(req.concept_tutorials, ensure_ascii=False),
             json.dumps(req.exam_signals, ensure_ascii=False),
+            json.dumps(req.pitfall_table, ensure_ascii=False),
             json.dumps(req.formulas_and_theorems, ensure_ascii=False),
             json.dumps(req.worked_examples, ensure_ascii=False),
+            json.dumps(req.practice_exercises, ensure_ascii=False),
+            json.dumps(req.self_check_questions, ensure_ascii=False),
             json.dumps(req.language_passages, ensure_ascii=False),
             json.dumps(req.bilingual_glossary, ensure_ascii=False),
             json.dumps(req.assignments_and_deadlines, ensure_ascii=False),
             json.dumps(req.study_chapters, ensure_ascii=False),
+            json.dumps([m.caption for m in req.media_captions], ensure_ascii=False),
         )
 
         if not req.one_line_takeaway.strip():
@@ -1254,6 +1300,28 @@ def create_agent_router(
 
         clean_agent = re.sub(r"[^a-zA-Z0-9_.\-\u4e00-\u9fff]", "", req.agent_name.strip()) or "agent"
         author_tag = clean_agent if clean_agent.startswith("agent:") else f"agent:{clean_agent}"
+
+        validated_concepts = []
+        for c in req.concept_tutorials:
+            if not isinstance(c, dict):
+                continue
+            c_copy = dict(c)
+            if c_copy.get("formula_latex"):
+                c_copy["formula_latex"] = _validate_and_balance_latex(
+                    str(c_copy.get("formula_latex") or ""), str(c_copy.get("title") or "")
+                )
+            if isinstance(c_copy.get("structured_steps"), list):
+                s_clean = []
+                for st in c_copy["structured_steps"]:
+                    if isinstance(st, dict):
+                        st_c = dict(st)
+                        if st_c.get("latex_block"):
+                            st_c["latex_block"] = _validate_and_balance_latex(
+                                str(st_c["latex_block"]), str(c_copy.get("title") or "概念推导")
+                            )
+                        s_clean.append(st_c)
+                c_copy["structured_steps"] = s_clean
+            validated_concepts.append(c_copy)
 
         # Validate & balance every LaTeX formula before persisting
         validated_formulas = []
@@ -1263,6 +1331,70 @@ def create_agent_router(
             f_copy = dict(f)
             f_copy["latex"] = _validate_and_balance_latex(str(f.get("latex") or ""), str(f.get("name") or ""))
             validated_formulas.append(f_copy)
+
+        validated_examples = []
+        for ex in req.worked_examples:
+            if not isinstance(ex, dict):
+                continue
+            ex_copy = dict(ex)
+            if isinstance(ex_copy.get("structured_steps"), list):
+                s_clean = []
+                for st in ex_copy["structured_steps"]:
+                    if isinstance(st, dict):
+                        st_c = dict(st)
+                        if st_c.get("latex_block"):
+                            st_c["latex_block"] = _validate_and_balance_latex(
+                                str(st_c["latex_block"]), str(ex_copy.get("problem") or "例题推导")
+                            )
+                        s_clean.append(st_c)
+                ex_copy["structured_steps"] = s_clean
+            if isinstance(ex_copy.get("comparison_cases"), list):
+                cs_clean = []
+                for cs in ex_copy["comparison_cases"]:
+                    if isinstance(cs, dict):
+                        cs_c = dict(cs)
+                        if isinstance(cs_c.get("steps"), list):
+                            cst_clean = []
+                            for cst in cs_c["steps"]:
+                                if isinstance(cst, dict):
+                                    cst_c = dict(cst)
+                                    if cst_c.get("latex_block"):
+                                        cst_c["latex_block"] = _validate_and_balance_latex(
+                                            str(cst_c["latex_block"]), str(cs_c.get("title") or "对照推导")
+                                        )
+                                    cst_clean.append(cst_c)
+                            cs_c["steps"] = cst_clean
+                        cs_clean.append(cs_c)
+                ex_copy["comparison_cases"] = cs_clean
+            if isinstance(ex_copy.get("variant_drill"), dict) and ex_copy["variant_drill"].get("latex_block"):
+                vd_copy = dict(ex_copy["variant_drill"])
+                vd_copy["latex_block"] = _validate_and_balance_latex(
+                    str(vd_copy["latex_block"]), str(ex_copy.get("problem") or "补充变式")
+                )
+                ex_copy["variant_drill"] = vd_copy
+            validated_examples.append(ex_copy)
+
+        validated_practices = []
+        for pe in req.practice_exercises:
+            if not isinstance(pe, dict):
+                continue
+            pe_copy = dict(pe)
+            if pe_copy.get("answer_latex"):
+                pe_copy["answer_latex"] = _validate_and_balance_latex(
+                    str(pe_copy["answer_latex"]), str(pe_copy.get("topic") or "巩固练习答案")
+                )
+            if isinstance(pe_copy.get("structured_steps"), list):
+                ps_clean = []
+                for pst in pe_copy["structured_steps"]:
+                    if isinstance(pst, dict):
+                        pst_c = dict(pst)
+                        if pst_c.get("latex_block"):
+                            pst_c["latex_block"] = _validate_and_balance_latex(
+                                str(pst_c["latex_block"]), str(pe_copy.get("topic") or "巩固练习解析")
+                            )
+                        ps_clean.append(pst_c)
+                pe_copy["structured_steps"] = ps_clean
+            validated_practices.append(pe_copy)
 
         final_subj = (
             req.subject_name.strip()
@@ -1290,9 +1422,14 @@ def create_agent_router(
         raw_dict = {
             "lecture_title": req.lecture_title.strip() or req.session_title.strip() or sess.get("title") or "",
             "one_line_takeaway": req.one_line_takeaway.strip(),
+            "learning_roadmap": req.learning_roadmap,
+            "concept_tutorials": validated_concepts,
             "exam_signals": req.exam_signals,
+            "pitfall_table": req.pitfall_table,
             "formulas_and_theorems": validated_formulas,
-            "worked_examples": req.worked_examples,
+            "worked_examples": validated_examples,
+            "practice_exercises": validated_practices,
+            "self_check_questions": req.self_check_questions,
             "language_passages": req.language_passages,
             "bilingual_glossary": req.bilingual_glossary,
             "assignments_and_deadlines": req.assignments_and_deadlines,
@@ -1387,6 +1524,20 @@ def create_agent_router(
                         for sr in seg_rows
                     ],
                 )
+            for mc in req.media_captions:
+                cap_txt = mc.caption.strip()
+                if not cap_txt:
+                    continue
+                if mc.media_id > 0:
+                    conn.execute(
+                        "UPDATE session_media SET caption = ? WHERE id = ? AND session_id = ?",
+                        (cap_txt, mc.media_id, session_id),
+                    )
+                elif mc.file_rel_path.strip():
+                    conn.execute(
+                        "UPDATE session_media SET caption = ? WHERE file_rel_path = ? AND session_id = ?",
+                        (cap_txt, mc.file_rel_path.strip(), session_id),
+                    )
             conn.execute("DELETE FROM daily_reports WHERE record_date IN (?, ?)", (sess["record_date"], f"{sess['record_date']}::study"))
 
         vocab_synced = 0
@@ -1415,6 +1566,7 @@ def create_agent_router(
             "version_no": next_ver_no,
             "version_label": study_notes["version_label"],
             "corrected_segment_count": corrected_cnt,
+            "concept_count": len(study_notes.get("concept_tutorials") or []),
             "exam_signal_count": len(study_notes.get("exam_signals") or []),
             "formula_count": len(study_notes.get("formulas_and_theorems") or []),
             "vocab_synced": vocab_synced,
@@ -1578,6 +1730,35 @@ def create_agent_router(
             raise HTTPException(status_code=400, detail=str(exc))
         return {"ok": True, "resource": res}
 
+    @router.post("/study/resources/rescan")
+    def agent_rescan_subject_resources(payload: Dict[str, Any]) -> Dict[str, Any]:
+        subj = str(payload.get("subject_name") or "").strip()
+        try:
+            res = rescan_subject_resources(db, subj)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, **res}
+
+    @router.get("/study/resource-content")
+    def agent_read_subject_courseware(
+        subject: str = Query(..., description="目标科目名称"),
+        file_index: int = Query(default=0, ge=0, description="在 courseware_docs 中的序号"),
+        start_page: int = Query(default=1, ge=1),
+        end_page: int = Query(default=15, ge=1),
+        q: str = Query(default="", description="可选跨全部绑定课件/笔记全文检索关键词"),
+    ) -> Dict[str, Any]:
+        try:
+            return read_subject_courseware_pages(
+                db,
+                subject_name=subject,
+                file_index=file_index,
+                start_page=start_page,
+                end_page=end_page,
+                query=q,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     @router.get("/study/lesson-context")
     def agent_get_lesson_plan_context(subject: str = Query(..., description="目标科目名称")) -> Dict[str, Any]:
         subj = subject.strip()
@@ -1594,18 +1775,24 @@ def create_agent_router(
                 "title": lec["title"],
                 "lecture_title": sn.get("lecture_title") or lec["title"],
                 "one_line_takeaway": sn.get("one_line_takeaway") or "",
+                "concept_tutorials": sn.get("concept_tutorials") or [],
                 "exam_signals": sn.get("exam_signals") or [],
                 "formulas_and_theorems": sn.get("formulas_and_theorems") or [],
                 "worked_examples": sn.get("worked_examples") or [],
                 "bilingual_glossary": sn.get("bilingual_glossary") or [],
             })
         return {
-            "schema": "daytrace.lesson_context.v1",
+            "schema": "daytrace.lesson_context.v2",
             "subject_name": subj,
-            "subject_resources": db.get_subject_resource(subj),
+            "subject_resources": ensure_fresh_subject_resource(db, subj),
             "lecture_count": len(lecture_details),
             "lectures_chronological": lecture_details,
             "existing_lesson_plans": db.list_lesson_plans(subject_filter=subj),
+            "pedagogy_rules": [
+                "教案 sections 必须先讲 intuition（物理直觉比喻 + 可选 svg_diagram 示意图）与 symbols（每个符号含义与单位），再给公式与 key_points，绝不堆砌裸公式。",
+                "刷题 practice_items 的 solution_steps 严禁跳步合并计算！必须先给 concept_recap（本题用到的原理回顾），再把建系读坐标、三角函数代值、叉积对角相乘、移项化简逐行拆开写清。",
+                "同一科目若有按章节拆分的复习教案（如 Ch.1 与 Ch.2），title 开头写清章节（如 '第2章复习与靶向刷题：...'）以便前端标签栏直观切换。",
+            ],
         }
 
     @router.post("/study/lesson-plan")
@@ -1634,6 +1821,12 @@ def create_agent_router(
             sc = dict(sec)
             if sc.get("formula_latex"):
                 sc["formula_latex"] = _validate_and_balance_latex(str(sc["formula_latex"]), str(sc.get("title") or ""))
+            if sc.get("svg_diagram"):
+                sc["svg_diagram"] = sanitize_pedagogy_svg(sc["svg_diagram"])
+            if isinstance(sc.get("structured_steps"), list):
+                for st in sc["structured_steps"]:
+                    if isinstance(st, dict) and st.get("latex_block"):
+                        st["latex_block"] = _validate_and_balance_latex(str(st["latex_block"]), str(sc.get("title") or ""))
             norm_sections.append(sc)
 
         norm_practice = []
@@ -1644,6 +1837,18 @@ def create_agent_router(
             pi.setdefault("id", f"q_{idx}")
             if pi.get("answer_latex"):
                 pi["answer_latex"] = _validate_and_balance_latex(str(pi["answer_latex"]), f"练习题{idx}")
+            if pi.get("svg_diagram"):
+                pi["svg_diagram"] = sanitize_pedagogy_svg(pi["svg_diagram"])
+            if isinstance(pi.get("structured_steps"), list):
+                for st in pi["structured_steps"]:
+                    if isinstance(st, dict) and st.get("latex_block"):
+                        st["latex_block"] = _validate_and_balance_latex(str(st["latex_block"]), f"练习题{idx}")
+            if isinstance(pi.get("comparison_cases"), list):
+                for cs in pi["comparison_cases"]:
+                    if isinstance(cs, dict) and isinstance(cs.get("steps"), list):
+                        for cst in cs["steps"]:
+                            if isinstance(cst, dict) and cst.get("latex_block"):
+                                cst["latex_block"] = _validate_and_balance_latex(str(cst["latex_block"]), f"练习题{idx}")
             norm_practice.append(pi)
 
         saved = db.save_lesson_plan({

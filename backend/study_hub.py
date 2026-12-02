@@ -138,21 +138,118 @@ def _normalize_tl(raw_tl: Any) -> tuple[str, int]:
     return _fmt_rel_hms(ms), ms
 
 
+_ALLOWED_SVG_TAGS = {
+    "svg", "g", "line", "path", "rect", "circle", "ellipse",
+    "polygon", "polyline", "text", "tspan", "defs", "marker", "title",
+}
+_ALLOWED_SVG_ATTRS = {
+    "viewbox", "width", "height", "x", "y", "x1", "y1", "x2", "y2",
+    "cx", "cy", "r", "rx", "ry", "d", "points", "fill", "fill-opacity",
+    "stroke", "stroke-width", "stroke-dasharray", "stroke-linecap", "stroke-linejoin",
+    "opacity", "font-size", "font-weight", "font-family", "font-style",
+    "text-anchor", "dominant-baseline", "dx", "dy", "transform", "id",
+    "marker-end", "marker-start", "marker-mid", "refx", "refy",
+    "markerwidth", "markerheight", "markerunits", "orient", "role", "aria-label",
+}
+
+
+def sanitize_pedagogy_svg(raw_svg: Any) -> str:
+    """Strict XML ElementTree allowlist sanitizer for inline schematic <svg> diagrams (Zero XSS / Zero network)."""
+    s = str(raw_svg or "").strip()
+    if not s or not s.startswith("<svg"):
+        return ""
+    if len(s) > 24000:
+        return ""
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring(s)
+    except Exception:
+        return ""
+
+    def _strip_ns(tag_name: str) -> str:
+        return tag_name.split("}", 1)[-1] if "}" in tag_name else tag_name
+
+    if _strip_ns(root.tag).lower() != "svg":
+        return ""
+
+    def _clean_elem(el: ET.Element) -> Optional[ET.Element]:
+        tname = _strip_ns(el.tag).lower()
+        if tname not in _ALLOWED_SVG_TAGS:
+            return None
+        canonical_tag = "viewBox" if tname == "viewbox" else tname
+        clean_attrs: Dict[str, str] = {}
+        for k, v in el.attrib.items():
+            ak = _strip_ns(k)
+            ak_low = ak.lower()
+            if ak_low == "xmlns":
+                continue
+            if ak_low.startswith("on") or ak_low not in _ALLOWED_SVG_ATTRS:
+                continue
+            val = str(v or "").strip()
+            val_low = val.lower()
+            if any(bad in val_low for bad in ("javascript:", "data:", "http:", "https:", "<script", "expression(")):
+                continue
+            # Preserve exact camelCase required by SVG spec
+            exact_key = {
+                "viewbox": "viewBox",
+                "refx": "refX",
+                "refy": "refY",
+                "markerwidth": "markerWidth",
+                "markerheight": "markerHeight",
+                "markerunits": "markerUnits",
+            }.get(ak_low, ak_low)
+            clean_attrs[exact_key] = val
+
+        new_el = ET.Element(canonical_tag, clean_attrs)
+        if el.text:
+            new_el.text = el.text
+        for child in list(el):
+            cleaned_child = _clean_elem(child)
+            if cleaned_child is not None:
+                if child.tail:
+                    cleaned_child.tail = child.tail
+                new_el.append(cleaned_child)
+        return new_el
+
+    cleaned_root = _clean_elem(root)
+    if cleaned_root is None:
+        return ""
+    cleaned_root.set("xmlns", "http://www.w3.org/2000/svg")
+    if "viewBox" not in cleaned_root.attrib:
+        cleaned_root.set("viewBox", "0 0 420 200")
+    return ET.tostring(cleaned_root, encoding="unicode")
+
+
+def _pedagogy_clarity_rules() -> str:
+    return (
+        "【教材级编排六准则（面向学生的正式学习讲义，最高优先级！）】\n"
+        "1. **按学生认知顺序分层，严禁备课草稿式混排**：每道例题与核心概念严格按『核心问题 → 几何/受力配图 (`svg_diagram`) → 已知 (`given`) 与所求 (`find`) 两个短列表 → 分步推导 (`structured_steps` 或对称 `comparison_cases`：算什么 · 怎么算 · 说明什么) → 最终结论 (`conclusion`) → 物理判断 (`physical_check`) → 末尾单独一个易错点框 (`key_trap`)』编排。\n"
+        "2. **重要公式独立成行，多步推导纵向对齐等号**：禁止把多步推导挤在散文行内排队！核心公式与多步代数变形必须放入 `latex_block`（或用 `$$ \\begin{aligned} ... &= ... \\\\ &= ... \\end{aligned} $$` 独立成块），对齐等号。\n"
+        "3. **空间与受力题必配几何/受力示意图 (`svg_diagram`)**：凡涉及杆件、坐标轴、作用点、施力方向或换点的题目，图即题意本身，必须提供清晰的 SVG 示意图；对称情形（如零力螺旋 vs 纯力偶）优先使用 `comparison_cases` 并排对称展示。\n"
+        "4. **剥离课堂轶事与口语噪声**：正式推导中禁止混入课堂闲聊（如“老师顺手画错”“秒杀！”）与过多感叹号；若某条板书轶事确有参考价值，单独放入可折叠的 `teacher_note`（教师备注）。\n"
+        "5. **术语节制与加粗克制**：外文术语仅在首次出现时括号给一个标准对应词（如 `零力螺旋（null torsor）`、`纯力偶（couple）`），禁止堆叠多个外文同义词；正文每段只讲清一个重点，加粗面积不超过正文的 10%。\n"
+    )
+
+
 def _template_specific_instructions(template_key: str) -> str:
+    clarity = _pedagogy_clarity_rules()
     if template_key == "bilingual_stem":
         return (
+            f"{clarity}\n"
             "【外教双语理工课专属规范（双语力学 / 外教数理，严格执行！）】\n"
-            "0. **讲义正文一律中文直白精讲 + 关键术语附英/法原词**：即使讲师全程用英文或法文授课（含浓重法国口音），`lecture_title`、`one_line_takeaway`、`exam_signals`、`formulas_and_theorems`、`worked_examples`、`study_chapters` 的解释文字必须全部用清晰易懂的中文撰写，并在核心概念首次出现时括号附注外教用的英/法原词（如 `参考系 (reference frame)`、`正交规范基 (orthonormal basis)`、`力矩 (moment of a force)`、`力螺旋 (torseur / wrench)`），既让你秒懂物理推导，又能在英文/法文考卷上精准认题！\n"
-            "1. **行内公式一律用 `$...$` 包裹**：所有文字字段中出现的矢量、力矩、矩阵、上下标与等式（如 `$\\sum \\vec{F} = \\vec{0}$`、`$\\vec{M}_O(\\vec{F}) = \\vec{O A} \\times \\vec{F}$`）必须包裹 `$...$` 以供 KaTeX 渲染。\n"
-            "2. **必考题型与审题防坑 (`exam_signals`)**：提取 5~10 条外教强调的受力分析/建模规范、坐标系符号正负号陷阱，以及英文/法文题干常见误读坑。\n"
-            "3. **核心力学/数学定理与公式 (`formulas_and_theorems`)**：提取 5~12 张公式定理卡，`latex` 填纯 LaTeX 源码，写明物理适用前提（如刚体静力平衡、光滑铰链无摩擦）与解题代入步骤。\n"
-            "4. **课堂建模与例题分步拆解 (`worked_examples`)**：将外教板书/PPT 讲授的受力图或计算题拆解为步骤 1、2、3 及 `key_trap`。\n"
-            "5. **英/法专业术语对照 (`bilingual_glossary`)**：重点提取 10~18 个外教反复使用的英/法学科词汇（如 `rigid body`、`moment of a force`、`free-body diagram`、`equilibrium`、`torseur`），包含词性音标、精准中文力学译名、对应公式符号说明（`collocation`）与课堂原句（`context_sentence`），方便一键收入单词本避免考试看不懂题干！`language_passages` 返回 `[]`。\n"
+            "0. **讲义正文一律中文直白精讲 + 关键术语附英/法原词**：即使讲师全程用英文或法文授课（含浓重法国口音），所有解释文字必须全部用清晰好懂的中文撰写，并在核心概念首次出现时括号附注外教用的英/法原词（如 `参考系 (reference frame)`、`正交规范基 (orthonormal basis)`、`力矩 (moment of a force)`、`力螺旋 (torseur / wrench)`），既让你彻底看懂物理推导，又能在英文/法文考卷上秒认题干！\n"
+            "1. **行内公式一律用 `$...$` 包裹**：所有文字字段中出现的矢量、力矩、矩阵、上下标与等式（如 `$\\sum \\vec{F} = \\vec{0}$`、`$\\vec{M}_O(\\vec{F}) = \\vec{O A} \\wedge \\vec{F}$`）必须包裹 `$...$` 以供 KaTeX 渲染。\n"
+            "2. **核心概念从零讲透 (`concept_tutorials`)**：按课堂推进顺序提炼 3~6 个核心概念教学卡（含直觉比喻、符号逐一认脸、不跳步推导与 10 秒小算例）。\n"
+            "3. **核心力学/数学定理与公式 (`formulas_and_theorems`)**：提取 5~12 张公式定理卡，`latex` 填纯 LaTeX 源码，配齐 `physical_meaning`、`symbols`、`condition` 与 `usage`。\n"
+            "4. **课堂建模与例题手把手演算 (`worked_examples`)**：将外教板书/PPT 讲授的几何或受力题拆解为 `scene_setup`、不跳步的 `steps`、`physical_check` 及 `key_trap`。\n"
+            "5. **必考题型与审题防坑 (`exam_signals`)**：提取 5~10 条外教强调的受力分析/建模规范、坐标系正负号陷阱，以及英/法题干常见误读坑。\n"
+            "6. **英/法专业术语对照 (`bilingual_glossary`)**：提取 10~18 个外教反复使用的英/法学科词汇，含词性、中文译名、对应公式符号说明与课堂原句。`language_passages` 返回 `[]`。\n"
         )
     if template_key == "language":
         return (
             "【外语学科专属规范（严格执行！）】\n"
-            "1. **严禁输出数学公式与理工科例题**：`formulas_and_theorems` 和 `worked_examples` 两个数组必须严格返回空数组 `[]`！\n"
+            "1. **严禁输出数学公式与理工科例题**：`concept_tutorials`、`formulas_and_theorems` 和 `worked_examples` 数组必须返回空数组 `[]`！\n"
             "2. **听辨 / 阅读 / 翻译应试技巧 (`exam_signals`)**：提取 5~10 条本堂课讲到的听力抓词规律（如数字单位换算、转折信号词、同义替换）、语法/单复数易错坑（如不可数名词误加 s、中式直译误区）。\n"
             "3. **精听语篇与材料拆解 (`language_passages`)**：按课堂训练的听力片段或短文分段复盘（2~6 段），每段含 `topic`（材料主题）、`key_takeaway`（核心大意与设问答案线索）、`listening_trap`（易漏听连读/数字换算/干扰项陷阱）、`time_label`。\n"
             "4. **核心词汇与地道短语精讲 (`bilingual_glossary`)**：重点提取 10~18 个课堂高频词、高分替换短语或固定搭配！每条必须包含：\n"
@@ -166,11 +263,13 @@ def _template_specific_instructions(template_key: str) -> str:
         )
     if template_key == "engineering":
         return (
+            f"{clarity}\n"
             "【工科制图与电路实操规范（严格执行！）】\n"
-            "1. **国标规范 / 工程硬规矩与扣分坑 (`exam_signals`)**：提取读图作图标准、公差配合准则、元器件选型边界或判卷必扣分细节（行内符号公式一律用 `$...$` 包裹）。\n"
-            "2. **实操 / 作图 / 电路分析分步流程 (`worked_examples`)**：将课堂演示的画图步骤、装配约束顺序或电路排查过程拆成清晰的步骤 1、2、3 及 `key_trap` 防错提醒。\n"
-            "3. **定量公式 (`formulas_and_theorems`)**：仅当课堂确有计算公式或物理定律时提取；纯画图规范课无公式则返回 `[]`。\n"
-            "4. **专业缩写与双语词 (`bilingual_glossary`)**：仅在出现外文工程缩写或外教术语时提取，否则返回 `[]`；`language_passages` 返回 `[]`。\n"
+            "1. **核心原理与工程规矩从零讲透 (`concept_tutorials`)**：用实物结构或电路工作画面讲透 2~5 个核心工程概念（为什么国标这么规定、不这么画装出来会卡死在哪里）。\n"
+            "2. **实操 / 作图 / 电路分析分步流程 (`worked_examples`)**：将课堂演示的画图步骤、装配约束顺序或电路排查过程拆成不跳步的步骤 1、2、3 及 `key_trap` 防错提醒。\n"
+            "3. **国标规范 / 工程硬规矩与扣分坑 (`exam_signals`)**：提取读图作图标准、公差配合准则、元器件选型边界或判卷必扣分细节（行内符号公式一律用 `$...$` 包裹）。\n"
+            "4. **定量公式 (`formulas_and_theorems`)**：仅当课堂确有计算公式或物理定律时提取；纯画图规范课无公式则返回 `[]`。\n"
+            "5. **专业缩写与双语词 (`bilingual_glossary`)**：仅在出现外文工程缩写或外教术语时提取，否则返回 `[]`；`language_passages` 返回 `[]`。\n"
         )
     if template_key == "theory_general":
         return (
@@ -181,12 +280,14 @@ def _template_specific_instructions(template_key: str) -> str:
         )
     # Default: `math_physics`
     return (
+        f"{clarity}\n"
         "【数理推导学科专属规范（严格执行！）】\n"
-        "1. **行内公式一律加 `$...$` 包裹**：在 `one_line_takeaway`、`exam_signals.point`、`exam_signals.pitfall`、`condition`、`usage`、`worked_examples.problem/steps/key_trap` 等所有文字字段中，凡出现矩阵、上下标、希腊字母或等式（如 `$Q^T Q = I$`、`$A = P D P^{-1}$`、`$a_{ij}$`、`$|\\lambda E - A| = 0$`），必须用单美元符 `$...$` 包裹以便前端直接用 KaTeX 渲染！\n"
-        "2. **敲黑板考点与扣分大坑 (`exam_signals`)**：提取 5~10 条必考题型、得分关键步与最容易算错/漏验的陷阱（如重特征值漏做施密特正交化、忘记单位化、矩阵乘法顺序颠倒）。\n"
-        "3. **核心公式与定理适用前提 (`formulas_and_theorems`)**：提取 5~12 张核心定理与公式卡，`latex` 字段填纯 LaTeX 源码（不含外层 `$`），并写清 `condition`（什么前提下才成立）与 `usage`（做题怎么套）。\n"
-        "4. **课堂例题分步拆解 (`worked_examples`)**：提取 3~6 道典型课堂例题或题型模板，给出清晰计算步骤与 `key_trap` 防翻车点。\n"
-        "5. **双语专业词 (`bilingual_glossary`)**：仅当外教双语课出现英语/法语专业词时提取；纯中文数学物理课必须返回 `[]`；`language_passages` 返回 `[]`。\n"
+        "1. **行内公式一律加 `$...$` 包裹**：所有文字字段中凡出现矩阵、上下标、希腊字母或等式（如 `$Q^T Q = I$`、`$A = P D P^{-1}$`、`$a_{ij}$`、`$|\\lambda E - A| = 0$`），必须用单美元符 `$...$` 包裹以便前端直接用 KaTeX 渲染！\n"
+        "2. **核心概念与几何/物理直觉从零讲透 (`concept_tutorials`)**：提炼 3~6 个核心概念教学卡，先讲清几何/物理画面与符号含义，再做一步不跳的白话推导与小算例。\n"
+        "3. **核心公式与定理适用前提 (`formulas_and_theorems`)**：提取 5~12 张核心定理与公式卡，`latex` 填纯 LaTeX 源码（不含外层 `$`），配齐 `physical_meaning`、`symbols`、`condition` 与 `usage`。\n"
+        "4. **课堂例题手把手演算 (`worked_examples`)**：提取 3~6 道典型课堂例题，严禁跳步合并计算，给出 `scene_setup`、逐行 `steps`、`physical_check` 与 `key_trap`。\n"
+        "5. **敲黑板考点与扣分大坑 (`exam_signals`)**：提取 5~10 条必考题型、得分关键步与最容易算错/漏验的陷阱。\n"
+        "6. **双语专业词 (`bilingual_glossary`)**：仅当外教双语课出现英语/法语专业词时提取；纯中文数学物理课必须返回 `[]`；`language_passages` 返回 `[]`。\n"
     )
 
 
@@ -195,15 +296,28 @@ def _schema_json_guide() -> str:
         "{\n"
         '  "subject_name": "标准科目名",\n'
         '  "lecture_title": "本堂课精准主题标题（10~24字）",\n'
-        '  "one_line_takeaway": "一句话说透本节课核心题型与通关方法",\n'
-        '  "exam_signals": [\n'
-        '    {"point": "具体考点或得分技巧", "importance": "必考|高频|易错", "pitfall": "最容易丢分或混淆的陷阱", "time_label": "00:12:30"}\n'
+        '  "one_line_takeaway": "用大白话说清这堂课到底解决什么问题、主线思路是什么（忌堆砌未解释术语）",\n'
+        '  "concept_tutorials": [\n'
+        "    {\n"
+        '      "title": "概念名称（外教课附英/法原词）",\n'
+        '      "why_it_matters": "为什么要引入这个概念？解决什么实际痛点？",\n'
+        '      "intuition": "生活或机械实物比喻（先建立直觉画面，再看数学式）",\n'
+        '      "formula_latex": "核心定义或性质公式（纯 LaTeX，无公式可留空）",\n'
+        '      "symbols": ["$\\\\vec{R}$：合力/主矢（单位 $\\\\text{N}$），代表所有力加起来往哪推", "$P$：你选定的力矩观察参考点"],\n'
+        '      "derivation_steps": ["第一步：用大白话写清出发点...", "第二步：展开中间变形（绝不跳步）..."],\n'
+        '      "mini_example": "代入极简数字 10 秒小试手，验证刚刚学到的公式",\n'
+        '      "common_confusion": "初学者最容易搞混的一句话辨析",\n'
+        '      "time_label": "00:06:30"\n'
+        "    }\n"
         "  ],\n"
         '  "formulas_and_theorems": [\n'
-        '    {"name": "定理/公式名称", "latex": "Q^{T}AQ = \\\\Lambda", "condition": "适用前提", "usage": "解题代入套路", "time_label": "00:08:15"}\n'
+        '    {"name": "定理/公式名称", "latex": "Q^{T}AQ = \\\\Lambda", "physical_meaning": "一句话物理或几何本质", "symbols": ["$Q$：正交矩阵"], "condition": "适用前提", "usage": "解题代入步骤", "time_label": "00:08:15"}\n'
         "  ],\n"
         '  "worked_examples": [\n'
-        '    {"problem": "课堂例题或实操题目", "steps": ["步骤1：...", "步骤2：..."], "key_trap": "本题易错细节", "time_label": "00:22:00"}\n'
+        '    {"problem": "课堂例题题干", "scene_setup": "建系说明与各点坐标读取", "steps": ["第1步：...", "第2步（展开中间代数不跳步）：..."], "physical_check": "物理方向或量纲常识核验", "key_trap": "本题易错细节", "time_label": "00:22:00"}\n'
+        "  ],\n"
+        '  "exam_signals": [\n'
+        '    {"point": "具体考点或得分技巧", "importance": "必考|高频|易错", "pitfall": "最容易丢分或混淆的陷阱", "time_label": "00:12:30"}\n'
         "  ],\n"
         '  "language_passages": [\n'
         '    {"topic": "精听语篇或理论模块主题", "key_takeaway": "核心大意与设问线索", "listening_trap": "易漏听点或易混辨析", "time_label": "00:10:05"}\n'
@@ -221,6 +335,142 @@ def _schema_json_guide() -> str:
     )
 
 
+_REDUNDANT_PREFIX_RE = re.compile(
+    r"^(?:\*\*)?\s*(?:核心问题|最终结论|结论|物理判断|物理检验|易错点|易错辨析|防错要点|校对说明|教师备注|课堂补充备注)\s*(?:\*\*)?\s*[：:]\s*"
+)
+
+
+def _strip_redundant_label(raw: Any) -> str:
+    txt = str(raw or "").strip()
+    while txt:
+        nxt = _REDUNDANT_PREFIX_RE.sub("", txt, count=1).strip()
+        if nxt == txt:
+            break
+        txt = nxt
+    return txt
+
+
+def _sanitize_structured_steps(raw_list: Any) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    for st in raw_list or []:
+        if not isinstance(st, dict):
+            continue
+        title = str(st.get("title") or "").strip()
+        step_label = str(st.get("step_label") or "").strip()
+        prose = str(st.get("prose") or "").strip()
+        ltx = str(st.get("latex_block") or "").strip().strip("$").strip()
+        expl = str(st.get("explanation") or "").strip()
+        if title or step_label or prose or ltx or expl:
+            item: Dict[str, str] = {
+                "title": title,
+                "prose": prose,
+                "latex_block": ltx,
+                "explanation": expl,
+            }
+            if step_label:
+                item["step_label"] = step_label
+            out.append(item)
+    return out
+
+
+def _sanitize_variant_drill(raw_vd: Any) -> Optional[Dict[str, str]]:
+    if not isinstance(raw_vd, dict):
+        return None
+    title = str(raw_vd.get("title") or "").strip()
+    prompt = str(raw_vd.get("prompt") or "").strip()
+    ltx = str(raw_vd.get("latex_block") or "").strip().strip("$").strip()
+    conc = _strip_redundant_label(raw_vd.get("conclusion"))
+    if not (title or prompt or ltx or conc):
+        return None
+    return {
+        "title": title or "变式推演",
+        "source_badge": str(raw_vd.get("source_badge") or "补充变式").strip(),
+        "prompt": prompt,
+        "latex_block": ltx,
+        "conclusion": conc,
+    }
+
+
+def _sanitize_practice_exercises(raw_list: Any) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for idx, it in enumerate(raw_list or [], 1):
+        if not isinstance(it, dict) or not str(it.get("question") or "").strip():
+            continue
+        cat = str(it.get("category") or "变式题").strip()
+        if cat not in ("理解题", "变式题", "综合题"):
+            cat = "变式题"
+        out.append({
+            "id": str(it.get("id") or f"P{idx}").strip(),
+            "category": cat,
+            "source_badge": str(it.get("source_badge") or "补充变式").strip(),
+            "topic": str(it.get("topic") or "").strip(),
+            "question": str(it.get("question") or "").strip(),
+            "given": [str(g).strip() for g in (it.get("given") or []) if str(g).strip()],
+            "find": [str(f).strip() for f in (it.get("find") or []) if str(f).strip()],
+            "svg_diagram": sanitize_pedagogy_svg(it.get("svg_diagram")),
+            "svg_caption": str(it.get("svg_caption") or "").strip(),
+            "hint": str(it.get("hint") or "").strip(),
+            "structured_steps": _sanitize_structured_steps(it.get("structured_steps")),
+            "answer_latex": str(it.get("answer_latex") or "").strip().strip("$").strip(),
+            "answer_text": _strip_redundant_label(it.get("answer_text")),
+            "verification_note": str(it.get("verification_note") or "").strip(),
+        })
+    return out
+
+
+def _sanitize_self_check_questions(raw_list: Any) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    for it in raw_list or []:
+        if isinstance(it, str) and it.strip():
+            out.append({"question": it.strip(), "answer_cue": ""})
+        elif isinstance(it, dict) and str(it.get("question") or "").strip():
+            out.append({
+                "question": str(it.get("question") or "").strip(),
+                "answer_cue": str(it.get("answer_cue") or it.get("key_point") or "").strip(),
+            })
+    return out
+
+
+def _sanitize_pitfall_table(raw_list: Any) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    for it in raw_list or []:
+        if not isinstance(it, dict):
+            continue
+        scene = str(it.get("scene") or "").strip()
+        err = str(it.get("common_error") or "").strip()
+        fix = str(it.get("correct_handling") or "").strip()
+        if scene and (err or fix):
+            out.append({
+                "scene": scene,
+                "common_error": err,
+                "correct_handling": fix,
+            })
+    return out
+
+
+def _sanitize_comparison_cases(raw_cases: Any) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for cs in raw_cases or []:
+        if not isinstance(cs, dict) or not str(cs.get("title") or "").strip():
+            continue
+        c_steps: List[Dict[str, str]] = []
+        for s in cs.get("steps") or []:
+            if not isinstance(s, dict):
+                continue
+            lbl = str(s.get("label") or "").strip()
+            prs = str(s.get("prose") or "").strip()
+            ltx = str(s.get("latex_block") or "").strip().strip("$").strip()
+            if lbl or prs or ltx:
+                c_steps.append({"label": lbl, "prose": prs, "latex_block": ltx})
+        out.append({
+            "title": str(cs.get("title") or "").strip(),
+            "subtitle": str(cs.get("subtitle") or "").strip(),
+            "steps": c_steps,
+            "conclusion": str(cs.get("conclusion") or "").strip(),
+        })
+    return out
+
+
 def _sanitize_and_enforce_template(
     res: Dict[str, Any],
     template_key: str,
@@ -228,6 +478,41 @@ def _sanitize_and_enforce_template(
     fallback_title: str,
     synthesis_mode: str,
 ) -> Dict[str, Any]:
+    concepts_clean = []
+    if template_key != "language":
+        for it in res.get("concept_tutorials") or []:
+            if not isinstance(it, dict) or not it.get("title"):
+                continue
+            tl, ms = _normalize_tl(it.get("time_label"))
+            raw_ltx = str(it.get("formula_latex") or "").strip().strip("$").strip()
+            syms = [str(s).strip() for s in (it.get("symbols") or []) if str(s).strip()]
+            d_steps = [str(s).strip() for s in (it.get("derivation_steps") or []) if str(s).strip()]
+            c_item: Dict[str, Any] = {
+                "title": str(it.get("title") or "").strip(),
+                "source_badge": str(it.get("source_badge") or "").strip(),
+                "core_question": _strip_redundant_label(it.get("core_question")),
+                "why_it_matters": str(it.get("why_it_matters") or "").strip(),
+                "intuition": str(it.get("intuition") or "").strip(),
+                "svg_diagram": sanitize_pedagogy_svg(it.get("svg_diagram")),
+                "svg_caption": str(it.get("svg_caption") or "").strip(),
+                "formula_latex": raw_ltx,
+                "symbols": syms,
+                "derivation_steps": d_steps,
+                "structured_steps": _sanitize_structured_steps(it.get("structured_steps")),
+                "mini_example": str(it.get("mini_example") or "").strip(),
+                "physical_judgment": _strip_redundant_label(it.get("physical_judgment")),
+                "common_confusion": _strip_redundant_label(it.get("common_confusion")),
+                "correction_note": _strip_redundant_label(it.get("correction_note")),
+                "teacher_note": _strip_redundant_label(it.get("teacher_note")),
+                "source_ref": str(it.get("source_ref") or "").strip(),
+                "time_label": tl,
+                "start_ms": ms,
+            }
+            vd_c = _sanitize_variant_drill(it.get("variant_drill"))
+            if vd_c:
+                c_item["variant_drill"] = vd_c
+            concepts_clean.append(c_item)
+
     signals_clean = []
     for it in res.get("exam_signals") or []:
         if not isinstance(it, dict) or not it.get("point"):
@@ -252,9 +537,12 @@ def _sanitize_and_enforce_template(
                 continue
             tl, ms = _normalize_tl(it.get("time_label"))
             raw_ltx = str(it.get("latex") or "").strip().strip("$").strip()
+            f_syms = [str(s).strip() for s in (it.get("symbols") or []) if str(s).strip()]
             formulas_clean.append({
                 "name": str(it.get("name") or "核心公式").strip(),
                 "latex": raw_ltx,
+                "physical_meaning": str(it.get("physical_meaning") or "").strip(),
+                "symbols": f_syms,
                 "condition": str(it.get("condition") or "").strip(),
                 "usage": str(it.get("usage") or "").strip(),
                 "source_ref": str(it.get("source_ref") or "").strip(),
@@ -269,14 +557,34 @@ def _sanitize_and_enforce_template(
                 continue
             tl, ms = _normalize_tl(it.get("time_label"))
             steps = [str(s).strip() for s in (it.get("steps") or []) if str(s).strip()]
-            examples_clean.append({
+            given_list = [str(g).strip() for g in (it.get("given") or []) if str(g).strip()]
+            find_list = [str(f).strip() for f in (it.get("find") or []) if str(f).strip()]
+            ex_item: Dict[str, Any] = {
                 "problem": str(it.get("problem") or "").strip(),
+                "source_badge": str(it.get("source_badge") or "").strip(),
+                "complexity": str(it.get("complexity") or "").strip(),
+                "core_question": _strip_redundant_label(it.get("core_question")),
+                "scene_setup": str(it.get("scene_setup") or "").strip(),
+                "given": given_list,
+                "find": find_list,
+                "svg_diagram": sanitize_pedagogy_svg(it.get("svg_diagram")),
+                "svg_caption": str(it.get("svg_caption") or "").strip(),
+                "comparison_cases": _sanitize_comparison_cases(it.get("comparison_cases")),
+                "structured_steps": _sanitize_structured_steps(it.get("structured_steps")),
                 "steps": steps,
-                "key_trap": str(it.get("key_trap") or "").strip(),
+                "conclusion": _strip_redundant_label(it.get("conclusion")),
+                "physical_check": _strip_redundant_label(it.get("physical_check")),
+                "key_trap": _strip_redundant_label(it.get("key_trap")),
+                "correction_note": _strip_redundant_label(it.get("correction_note")),
+                "teacher_note": _strip_redundant_label(it.get("teacher_note")),
                 "source_ref": str(it.get("source_ref") or "").strip(),
                 "time_label": tl,
                 "start_ms": ms,
-            })
+            }
+            vd_ex = _sanitize_variant_drill(it.get("variant_drill"))
+            if vd_ex:
+                ex_item["variant_drill"] = vd_ex
+            examples_clean.append(ex_item)
 
     passages_clean = []
     if template_key in ("language", "theory_general"):
@@ -332,16 +640,26 @@ def _sanitize_and_enforce_template(
             "summary": str(it.get("summary") or "").strip(),
         })
 
+    roadmap_clean = [str(x).strip() for x in (res.get("learning_roadmap") or []) if str(x).strip()]
+    practice_clean = _sanitize_practice_exercises(res.get("practice_exercises"))
+    self_check_clean = _sanitize_self_check_questions(res.get("self_check_questions"))
+    pitfall_table_clean = _sanitize_pitfall_table(res.get("pitfall_table"))
+
     return {
-        "schema": "daytrace.study_notes.v2",
+        "schema": "daytrace.study_notes.v3",
         "subject_name": final_subj,
         "subject_template": template_key,
         "synthesis_mode": synthesis_mode,
         "lecture_title": str(res.get("lecture_title") or fallback_title).strip(),
         "one_line_takeaway": str(res.get("one_line_takeaway") or "").strip(),
+        "learning_roadmap": roadmap_clean,
+        "concept_tutorials": concepts_clean,
         "exam_signals": signals_clean,
+        "pitfall_table": pitfall_table_clean,
         "formulas_and_theorems": formulas_clean,
         "worked_examples": examples_clean,
+        "practice_exercises": practice_clean,
+        "self_check_questions": self_check_clean,
         "language_passages": passages_clean,
         "bilingual_glossary": glossary_clean,
         "assignments_and_deadlines": assigns_clean,
@@ -642,6 +960,7 @@ def build_study_hub_overview(db: Database, subject_filter: str = "") -> Dict[str
             or infer_subject_template(subj, r["title"] or "", r["domain_context"] or "")
         )
 
+        cpts = (notes.get("concept_tutorials") or []) if tpl != "language" else []
         sigs = notes.get("exam_signals") or []
         fms = (notes.get("formulas_and_theorems") or []) if tpl not in ("language", "theory_general") else []
         exs = (notes.get("worked_examples") or []) if tpl not in ("language", "theory_general") else []
@@ -659,6 +978,7 @@ def build_study_hub_overview(db: Database, subject_filter: str = "") -> Dict[str
                 "session_count": 0,
                 "total_duration_ms": 0,
                 "speech_duration_ms": 0,
+                "concept_count": 0,
                 "exam_signal_count": 0,
                 "formula_count": 0,
                 "example_count": 0,
@@ -671,6 +991,7 @@ def build_study_hub_overview(db: Database, subject_filter: str = "") -> Dict[str
         sb["session_count"] += 1
         sb["total_duration_ms"] += int(r["duration_ms"] or 0)
         sb["speech_duration_ms"] += int(r["speech_duration_ms"] or 0)
+        sb["concept_count"] += len(cpts)
         sb["exam_signal_count"] += len(sigs)
         sb["formula_count"] += len(fms)
         sb["example_count"] += len(exs)
@@ -699,6 +1020,7 @@ def build_study_hub_overview(db: Database, subject_filter: str = "") -> Dict[str
             "asr_engine": r["asr_engine"],
             "analysis_track": track,
             "one_line_takeaway": notes.get("one_line_takeaway") or "",
+            "concept_count": len(cpts),
             "exam_signal_count": len(sigs),
             "formula_count": len(fms),
             "example_count": len(exs),
@@ -746,6 +1068,8 @@ def build_study_hub_overview(db: Database, subject_filter: str = "") -> Dict[str
                 "record_date": r["record_date"],
                 "name": f.get("name") or "",
                 "latex": f.get("latex") or "",
+                "physical_meaning": f.get("physical_meaning") or "",
+                "symbols": f.get("symbols") or [],
                 "condition": f.get("condition") or "",
                 "usage": f.get("usage") or "",
                 "source_ref": f.get("source_ref") or "",
@@ -885,11 +1209,127 @@ def export_study_markdown(
             "",
             f"- **上课时间**：{sess['record_date']}（{sess['start_wall_time']} – {sess['end_wall_time']}）",
             f"- **提炼方式**：{notes.get('synthesis_mode') or '双路比对精炼'}",
-            f"- **一句话通关结论**：{notes.get('one_line_takeaway') or '无'}",
+            f"- **本讲主线**：{notes.get('one_line_takeaway') or '无'}",
             "",
         ]
-        if notes.get("exam_signals"):
-            sec_hdr = "听辨 / 阅读 / 翻译得分技巧与防坑" if tpl == "language" else "敲黑板考点与扣分大坑"
+        if notes.get("learning_roadmap"):
+            lines.extend(["## 知识路线", ""])
+            lines.append(" → ".join(f"**{idx}. {st}**" for idx, st in enumerate(notes["learning_roadmap"], 1)))
+            lines.append("")
+        if tpl != "language" and notes.get("concept_tutorials"):
+            lines.extend(["## 核心概念从零讲透", ""])
+            for idx, cp in enumerate(notes["concept_tutorials"], 1):
+                ref_tag = f" · `{cp['source_ref']}`" if cp.get("source_ref") else ""
+                lines.append(f"### {idx}. {cp.get('title', '核心概念')}（`{cp.get('time_label', '')}`{ref_tag}）")
+                if cp.get("why_it_matters"):
+                    lines.append(f"- **为什么学它**：{cp['why_it_matters']}")
+                if cp.get("intuition"):
+                    lines.append(f"- **直觉画面**：{cp['intuition']}")
+                if cp.get("formula_latex"):
+                    lines.extend(["$$", cp["formula_latex"], "$$"])
+                for sym in cp.get("symbols") or []:
+                    lines.append(f"  - 符号：{sym}")
+                for d_idx, dst in enumerate(cp.get("derivation_steps") or [], 1):
+                    lines.append(f"  {d_idx}. {dst}")
+                if cp.get("mini_example"):
+                    lines.append(f"- **10秒小试手**：{cp['mini_example']}")
+                if cp.get("common_confusion"):
+                    lines.append(f"- **别搞混**：{cp['common_confusion']}")
+                lines.append("")
+        if tpl not in ("language", "theory_general") and notes.get("formulas_and_theorems"):
+            lines.extend(["## 核心公式与定理速查", ""])
+            for f in notes["formulas_and_theorems"]:
+                ref_tag = f" · `{f['source_ref']}`" if f.get("source_ref") else ""
+                lines.append(f"### {f.get('name', '公式')}（`{f.get('time_label', '')}`{ref_tag}）")
+                if f.get("latex"):
+                    lines.extend(["$$", f["latex"], "$$"])
+                if f.get("physical_meaning"):
+                    lines.append(f"- **物理本质**：{f['physical_meaning']}")
+                for sym in f.get("symbols") or []:
+                    lines.append(f"  - {sym}")
+                if f.get("condition"):
+                    lines.append(f"- **适用前提**：{f['condition']}")
+                if f.get("usage"):
+                    lines.append(f"- **解题步骤**：{f['usage']}")
+                lines.append("")
+        if tpl not in ("language", "theory_general") and notes.get("worked_examples"):
+            ex_hdr = "工程作图与实操分步流程" if tpl == "engineering" else "课堂例题手把手演算"
+            lines.extend([f"## {ex_hdr}", ""])
+            for idx, ex in enumerate(notes["worked_examples"], 1):
+                ref_tag = f" · `{ex['source_ref']}`" if ex.get("source_ref") else ""
+                lines.append(f"### 例 {idx}｜{ex.get('problem', '')}（`{ex.get('time_label', '')}`{ref_tag}）")
+                if ex.get("core_question"):
+                    lines.extend(["", f"> **核心问题**：{ex['core_question']}", ""])
+                if ex.get("given"):
+                    lines.append("- **已知**：" + "；".join(ex["given"]))
+                if ex.get("find"):
+                    lines.append("- **所求**：" + "；".join(ex["find"]))
+                if ex.get("scene_setup") and not ex.get("given"):
+                    lines.append(f"- **已知与建系**：{ex['scene_setup']}")
+                for cs in ex.get("comparison_cases") or []:
+                    lines.extend(["", f"#### {cs.get('title', '')}"])
+                    for cst in cs.get("steps") or []:
+                        if cst.get("label") or cst.get("prose"):
+                            lines.append(f"- {cst.get('label') or ''} {cst.get('prose') or ''}".strip())
+                        if cst.get("latex_block"):
+                            lines.extend(["$$", cst["latex_block"], "$$"])
+                    if cs.get("conclusion"):
+                        lines.append(f"**结论：** {cs['conclusion']}")
+                for sst in ex.get("structured_steps") or []:
+                    if sst.get("title"):
+                        lines.extend(["", f"**{sst['title']}**"])
+                    if sst.get("prose"):
+                        lines.append(sst["prose"])
+                    if sst.get("latex_block"):
+                        lines.extend(["$$", sst["latex_block"], "$$"])
+                    if sst.get("explanation"):
+                        lines.append(sst["explanation"])
+                if not ex.get("structured_steps"):
+                    for st in ex.get("steps") or []:
+                        lines.append(f"- {st}")
+                if ex.get("conclusion"):
+                    lines.extend(["", f"**结论：** {ex['conclusion']}"])
+                if ex.get("physical_check"):
+                    lines.append(f"- **物理判断**：{ex['physical_check']}")
+                if ex.get("key_trap"):
+                    lines.append(f"- **易错点**：{ex['key_trap']}")
+                if ex.get("teacher_note"):
+                    lines.extend(["", f"<details><summary>教师备注</summary>\n\n{ex['teacher_note']}\n</details>"])
+                if ex.get("correction_note"):
+                    lines.append(f"- **校对说明**：{ex['correction_note']}")
+                if ex.get("variant_drill"):
+                    vd = ex["variant_drill"]
+                    lines.extend(["", f"- **[{vd.get('source_badge', '补充变式')}] {vd.get('title', '变式推演')}**：{vd.get('prompt', '')}"])
+                    if vd.get("latex_block"):
+                        lines.extend(["$$", vd["latex_block"], "$$"])
+                    if vd.get("conclusion"):
+                        lines.append(f"  - 结论：{vd['conclusion']}")
+                lines.append("")
+        if notes.get("practice_exercises"):
+            lines.extend(["## 巩固练习（正文仅列题目，答案与核验见文末）", ""])
+            for idx, pe in enumerate(notes["practice_exercises"], 1):
+                badge = pe.get("source_badge") or "补充变式"
+                cat = pe.get("category") or "变式题"
+                tpc = f"｜{pe['topic']}" if pe.get("topic") else ""
+                lines.append(f"### 练习 {idx}（[{badge} · {cat}]{tpc}）")
+                lines.append(pe.get("question", ""))
+                if pe.get("given"):
+                    lines.append("- **已知**：" + "；".join(pe["given"]))
+                if pe.get("find"):
+                    lines.append("- **所求**：" + "；".join(pe["find"]))
+                lines.append("")
+        if notes.get("self_check_questions"):
+            lines.extend(["## 自检问题", ""])
+            for idx, sq in enumerate(notes["self_check_questions"], 1):
+                lines.append(f"{idx}. {sq.get('question', '')}")
+            lines.append("")
+        if notes.get("pitfall_table"):
+            lines.extend(["## 高频防错速查表", "", "| 场景 | 常见错误 | 正确处理 |", "| --- | --- | --- |"])
+            for row in notes["pitfall_table"]:
+                lines.append(f"| {row.get('scene', '')} | {row.get('common_error', '')} | {row.get('correct_handling', '')} |")
+            lines.append("")
+        elif notes.get("exam_signals"):
+            sec_hdr = "听辨 / 阅读 / 翻译得分技巧与防坑" if tpl == "language" else "考场防错清单"
             lines.extend([f"## {sec_hdr}", ""])
             for s in notes["exam_signals"]:
                 ref_tag = f" `[{s['source_ref']}]`" if s.get("source_ref") else ""
@@ -897,29 +1337,6 @@ def export_study_markdown(
                 if s.get("pitfall"):
                     lines.append(f"  - 防坑提醒：{s['pitfall']}")
             lines.append("")
-        if tpl not in ("language", "theory_general") and notes.get("formulas_and_theorems"):
-            lines.extend(["## 核心公式与定理适用前提", ""])
-            for f in notes["formulas_and_theorems"]:
-                ref_tag = f" · `{f['source_ref']}`" if f.get("source_ref") else ""
-                lines.append(f"### {f.get('name', '公式')}（`{f.get('time_label', '')}`{ref_tag}）")
-                if f.get("latex"):
-                    lines.extend(["$$", f["latex"], "$$"])
-                if f.get("condition"):
-                    lines.append(f"- **适用前提**：{f['condition']}")
-                if f.get("usage"):
-                    lines.append(f"- **解题套路**：{f['usage']}")
-                lines.append("")
-        if tpl not in ("language", "theory_general") and notes.get("worked_examples"):
-            ex_hdr = "工程作图与实操分步流程" if tpl == "engineering" else "课堂例题分步解法"
-            lines.extend([f"## {ex_hdr}", ""])
-            for idx, ex in enumerate(notes["worked_examples"], 1):
-                ref_tag = f" · `{ex['source_ref']}`" if ex.get("source_ref") else ""
-                lines.append(f"### 例 {idx}：{ex.get('problem', '')}（`{ex.get('time_label', '')}`{ref_tag}）")
-                for st in ex.get("steps") or []:
-                    lines.append(f"- {st}")
-                if ex.get("key_trap"):
-                    lines.append(f"- **易错步**：{ex['key_trap']}")
-                lines.append("")
         if notes.get("language_passages"):
             p_hdr = "精听语篇与材料拆解" if tpl == "language" else "核心概念模块归纳"
             lines.extend([f"## {p_hdr}", ""])
@@ -941,10 +1358,36 @@ def export_study_markdown(
                 )
             lines.append("")
         if notes.get("assignments_and_deadlines"):
-            lines.extend(["## 课后作业与考核提醒", ""])
+            lines.extend(["## 考核与任务", ""])
             for a in notes["assignments_and_deadlines"]:
                 lines.append(f"- [ ] {a.get('task', '')}（节点：{a.get('deadline') or '近期'}，`{a.get('time_label', '')}`）")
             lines.append("")
+        if notes.get("practice_exercises") or any(sq.get("answer_cue") for sq in (notes.get("self_check_questions") or [])):
+            lines.extend(["## 巩固练习答案、提示与核验", ""])
+            for idx, pe in enumerate(notes.get("practice_exercises") or [], 1):
+                lines.append(f"### 练习 {idx} 解析")
+                if pe.get("hint"):
+                    lines.append(f"- **思路提示**：{pe['hint']}")
+                for sst in pe.get("structured_steps") or []:
+                    if sst.get("title"):
+                        lines.append(f"- **{sst['title']}**：{sst.get('prose') or ''}")
+                    elif sst.get("prose"):
+                        lines.append(f"- {sst['prose']}")
+                    if sst.get("latex_block"):
+                        lines.extend(["$$", sst["latex_block"], "$$"])
+                if pe.get("answer_latex"):
+                    lines.extend(["$$", pe["answer_latex"], "$$"])
+                if pe.get("answer_text"):
+                    lines.append(f"- **答案结论**：{pe['answer_text']}")
+                if pe.get("verification_note"):
+                    lines.append(f"- **数值与量纲核验**：{pe['verification_note']}")
+                lines.append("")
+            if any(sq.get("answer_cue") for sq in (notes.get("self_check_questions") or [])):
+                lines.extend(["### 自检问题参考要点", ""])
+                for idx, sq in enumerate(notes.get("self_check_questions") or [], 1):
+                    if sq.get("answer_cue"):
+                        lines.append(f"{idx}. {sq['answer_cue']}")
+                lines.append("")
         md = "\n".join(lines) + "\n"
         slug = re.sub(r'[\\/:*?"<>|\s]+', "_", f"{subj}_{title}")[:56]
         out_path = data_dir / "exports" / f"{sess['record_date']}_学习讲义_{slug}.md"
@@ -1386,7 +1829,7 @@ def init_pending_agent_study_notes(
     preview_txt = " ".join((s.get("text") or "") for s in segments[:6])[:160]
     ts = now_iso()
 
-    res_cfg = db.get_subject_resource(final_subj)
+    res_cfg = ensure_fresh_subject_resource(db, final_subj)
     ref_cnt = len((res_cfg or {}).get("indexed_files") or [])
     ref_hint = f"（已关联 {ref_cnt} 份本科目外部教材与笔记资料）" if ref_cnt > 0 else ""
 
@@ -1439,20 +1882,25 @@ def init_pending_agent_study_notes(
     return pending_notes
 
 
-SUPPORTED_RESOURCE_EXTS = {
-    ".pdf", ".md", ".txt", ".docx", ".pptx", ".png", ".jpg", ".jpeg", ".webp"
-}
+SUPPORTED_DOC_EXTS = {".pdf", ".md", ".txt", ".docx", ".pptx"}
+SUPPORTED_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+SUPPORTED_RESOURCE_EXTS = SUPPORTED_DOC_EXTS | SUPPORTED_IMG_EXTS
 
 
-def _classify_resource_role(filename: str) -> str:
-    low = filename.lower()
+def _classify_resource_role(filepath: Path) -> str:
+    low = filepath.name.lower()
+    parent_low = str(filepath.parent).lower()
+    if filepath.suffix.lower() in SUPPORTED_IMG_EXTS:
+        if any(k in parent_low or k in low for k in ("拍照", "板书", "黑板", "board", "photo", "课堂", "微信图片", "img_")):
+            return "board_photo"
+        return "board_photo"
     if any(k in low for k in ("笔记", "note", "notes", "handwritten", "高分", "讲义手稿")):
         return "notes"
     if any(k in low for k in ("tutorial", "exercise", "problem", "td", "习题", "练习", "题库")):
         return "tutorial"
     if any(k in low for k in ("exam", "midterm", "final", "真题", "试卷", "考题")):
         return "exam"
-    if any(k in low for k in ("course", "material", "lecture", "textbook", "课件", "教材", "讲义", "slide")):
+    if any(k in low for k in ("course", "material", "lecture", "textbook", "课件", "教材", "讲义", "slide", "chapter")):
         return "textbook"
     return "reference"
 
@@ -1462,6 +1910,48 @@ _SENSITIVE_DIR_SEGMENTS = {
 }
 
 
+def _collect_bound_folder_candidates(folder_paths: List[str]) -> tuple[List[str], List[Path]]:
+    clean_folders: List[str] = []
+    doc_cands: List[Path] = []
+    img_cands: List[Path] = []
+    seen_paths: set[str] = set()
+
+    for raw_p in folder_paths:
+        s_p = str(raw_p or "").strip().strip('"')
+        if not s_p:
+            continue
+        p = Path(s_p).expanduser().resolve()
+        if not p.exists():
+            continue
+        if p.parent == p:
+            continue
+        low_parts = {pt.lower() for pt in p.parts}
+        if low_parts & _SENSITIVE_DIR_SEGMENTS or p.name.lower() in ("config.local.json", ".env", ".env.local"):
+            continue
+        clean_folders.append(str(p))
+
+        items = [p] if p.is_file() else sorted(p.rglob("*"))
+        for item in items:
+            if not item.is_file() or item.name.startswith((".", "~$")):
+                continue
+            rel_parts = () if p.is_file() else item.relative_to(p).parts
+            if len(rel_parts) > 4:
+                continue
+            ext = item.suffix.lower()
+            if ext not in SUPPORTED_RESOURCE_EXTS:
+                continue
+            norm = str(item.resolve())
+            if norm in seen_paths:
+                continue
+            seen_paths.add(norm)
+            if ext in SUPPORTED_DOC_EXTS and len(doc_cands) < 80:
+                doc_cands.append(item)
+            elif ext in SUPPORTED_IMG_EXTS and len(img_cands) < 300:
+                img_cands.append(item)
+
+    return clean_folders, (doc_cands + img_cands)
+
+
 def index_subject_resource_folders(
     db: Database,
     subject_name: str,
@@ -1469,16 +1959,12 @@ def index_subject_resource_folders(
     notes: str = "",
 ) -> Dict[str, Any]:
     """
-    Scan local courseware / textbook / reference-notes folders bound to a subject, extracting lightweight
-    page counts, TOC headings, and clean text previews so external Agents can cite them accurately.
+    Scan local courseware / textbook / blackboard-photo folders bound to a subject, incrementally reusing
+    cached PDF metadata for unchanged files so newly dropped courseware or photos appear instantaneously.
     """
     subj = subject_name.strip()
     if not subj:
         raise ValueError("科目名称不能为空")
-
-    clean_folders: List[str] = []
-    indexed_files: List[Dict[str, Any]] = []
-    seen_paths: set[str] = set()
 
     for raw_p in folder_paths:
         s_p = str(raw_p or "").strip().strip('"')
@@ -1492,84 +1978,334 @@ def index_subject_resource_folders(
         low_parts = {pt.lower() for pt in p.parts}
         if low_parts & _SENSITIVE_DIR_SEGMENTS or p.name.lower() in ("config.local.json", ".env", ".env.local"):
             raise ValueError("不允许绑定系统敏感目录或配置文件")
-        clean_folders.append(str(p))
 
-        candidates: List[Path] = []
-        if p.is_file():
-            candidates = [p]
-        else:
-            for item in sorted(p.rglob("*")):
-                if item.is_file() and not item.name.startswith((".", "~$")):
-                    rel_parts = item.relative_to(p).parts
-                    if len(rel_parts) <= 3 and item.suffix.lower() in SUPPORTED_RESOURCE_EXTS:
-                        candidates.append(item)
-                        if len(candidates) >= 60:
-                            break
+    existing = db.get_subject_resource(subj) or {}
+    cached_by_key: Dict[tuple[str, int], Dict[str, Any]] = {}
+    for old_f in existing.get("indexed_files") or []:
+        if old_f.get("path") and old_f.get("size_bytes") is not None:
+            cached_by_key[(str(old_f["path"]), int(old_f["size_bytes"]))] = old_f
 
-        for fp in candidates:
-            norm_str = str(fp.resolve())
-            if norm_str in seen_paths:
-                continue
-            seen_paths.add(norm_str)
+    clean_folders, candidates = _collect_bound_folder_candidates(folder_paths)
+    indexed_files: List[Dict[str, Any]] = []
 
-            ext = fp.suffix.lower()
-            stat = fp.stat()
-            page_count = 0
-            toc_items: List[str] = []
-            outline_preview = ""
+    for fp in candidates:
+        norm_str = str(fp.resolve())
+        ext = fp.suffix.lower()
+        stat = fp.stat()
+        fsize = int(stat.st_size)
+        role = _classify_resource_role(fp)
 
-            if ext == ".pdf":
+        cached_hit = cached_by_key.get((norm_str, fsize))
+        # Reuse cached entry only if it already contains the v2 deep `page_index` field (for PDFs)
+        if cached_hit is not None and (ext != ".pdf" or "page_index" in cached_hit):
+            reused = dict(cached_hit)
+            reused["role"] = role
+            indexed_files.append(reused)
+            continue
+
+        page_count = 0
+        toc_items: List[str] = []
+        page_index: List[str] = []
+        full_text_excerpt = ""
+        outline_preview = ""
+
+        if ext == ".pdf":
+            try:
+                import fitz
+
+                doc = fitz.open(str(fp))
                 try:
-                    import fitz
+                    page_count = len(doc)
+                    raw_toc = doc.get_toc() or []
+                    for entry in raw_toc[:30]:
+                        if len(entry) >= 3 and str(entry[1]).strip():
+                            toc_items.append(f"{str(entry[1]).strip()} (p.{entry[2]})")
 
-                    doc = fitz.open(str(fp))
-                    try:
-                        page_count = len(doc)
-                        raw_toc = doc.get_toc() or []
-                        for entry in raw_toc[:18]:
-                            if len(entry) >= 3 and str(entry[1]).strip():
-                                toc_items.append(f"{str(entry[1]).strip()} (p.{entry[2]})")
-                        sample_pages = []
-                        for pidx in range(min(page_count, 5)):
-                            ptxt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", doc[pidx].get_text("text") or "")
-                            ptxt = re.sub(r"\s+", " ", ptxt).strip()
-                            if ptxt:
-                                sample_pages.append(f"[P{pidx + 1}] {ptxt[:220]}")
-                        outline_preview = " | ".join(sample_pages)[:900]
-                    finally:
-                        doc.close()
-                except Exception:
-                    pass
-            elif ext in (".md", ".txt"):
-                try:
-                    txt = fp.read_text(encoding="utf-8", errors="replace")
-                    headings = [
-                        line.strip().lstrip("#").strip()
-                        for line in txt.splitlines()
-                        if line.strip().startswith("#")
-                    ]
-                    toc_items = headings[:15]
-                    outline_preview = re.sub(r"\s+", " ", txt).strip()[:700]
-                except Exception:
-                    pass
+                    all_page_texts: List[str] = []
+                    for pidx in range(min(page_count, 120)):
+                        raw_ptxt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", doc[pidx].get_text("text") or "")
+                        lines_clean = [ln.strip() for ln in raw_ptxt.splitlines() if ln.strip()]
+                        flat_ptxt = re.sub(r"\s+", " ", " ".join(lines_clean)).strip()
+                        if flat_ptxt:
+                            # Capture slide/page heading + concise formula/topic summary for every single page
+                            head_snip = " / ".join(lines_clean[:2])[:95]
+                            body_snip = flat_ptxt[:135]
+                            snip = head_snip if len(head_snip) >= 24 else body_snip
+                            page_index.append(f"[P{pidx + 1}] {snip}")
+                            if page_count <= 12:
+                                all_page_texts.append(f"=== Page {pidx + 1} ===\n" + "\n".join(lines_clean))
 
-            indexed_files.append({
-                "name": fp.name,
-                "path": norm_str,
-                "ext": ext.lstrip("."),
-                "role": _classify_resource_role(fp.name),
-                "size_bytes": int(stat.st_size),
-                "page_count": page_count,
-                "toc": toc_items,
-                "outline_preview": outline_preview,
-            })
+                    outline_preview = " | ".join(page_index[:8])[:1100]
+                    if page_count <= 12 and all_page_texts:
+                        full_text_excerpt = "\n\n".join(all_page_texts)[:14000]
+                finally:
+                    doc.close()
+            except Exception:
+                pass
+        elif ext in (".md", ".txt"):
+            try:
+                txt = fp.read_text(encoding="utf-8", errors="replace")
+                headings = [
+                    line.strip().lstrip("#").strip()
+                    for line in txt.splitlines()
+                    if line.strip().startswith("#")
+                ]
+                toc_items = headings[:24]
+                outline_preview = re.sub(r"\s+", " ", txt).strip()[:900]
+                if len(txt) <= 14000:
+                    full_text_excerpt = txt
+            except Exception:
+                pass
 
+        entry_dict: Dict[str, Any] = {
+            "name": fp.name,
+            "path": norm_str,
+            "ext": ext.lstrip("."),
+            "role": role,
+            "size_bytes": fsize,
+            "page_count": page_count,
+            "toc": toc_items,
+            "outline_preview": outline_preview,
+        }
+        if ext == ".pdf":
+            entry_dict["page_index"] = page_index
+        if full_text_excerpt:
+            entry_dict["full_text_excerpt"] = full_text_excerpt
+        indexed_files.append(entry_dict)
+
+    eff_notes = notes if notes else (existing.get("notes") or "")
     return db.save_subject_resource(
         subject_name=subj,
         folder_paths=clean_folders,
-        notes=notes,
+        notes=eff_notes,
         indexed_files=indexed_files,
     )
+
+
+def rescan_subject_resources(db: Database, subject_name: str) -> Dict[str, Any]:
+    """Explicitly rescan bound resource folders on user click or Agent handout preparation."""
+    subj = (subject_name or "").strip()
+    if not subj:
+        raise ValueError("科目名称不能为空")
+    existing = db.get_subject_resource(subj)
+    if not existing or not existing.get("folder_paths"):
+        raise ValueError("该科目尚未绑定本地资料目录，请先绑定文件夹路径")
+
+    old_paths = {str(f.get("path") or "") for f in (existing.get("indexed_files") or []) if f.get("path")}
+    updated = index_subject_resource_folders(
+        db,
+        subject_name=subj,
+        folder_paths=existing["folder_paths"],
+        notes=existing.get("notes") or "",
+    )
+    new_files = updated.get("indexed_files") or []
+    new_paths = {str(f.get("path") or "") for f in new_files if f.get("path")}
+    doc_cnt = sum(1 for f in new_files if f.get("role") != "board_photo")
+    board_cnt = len(new_files) - doc_cnt
+    return {
+        "resource": updated,
+        "stats": {
+            "total_count": len(new_files),
+            "doc_count": doc_cnt,
+            "board_count": board_cnt,
+            "added_count": len(new_paths - old_paths),
+            "removed_count": len(old_paths - new_paths),
+        },
+    }
+
+
+def read_subject_courseware_pages(
+    db: Database,
+    subject_name: str,
+    file_index: int = 0,
+    start_page: int = 1,
+    end_page: int = 15,
+    query: str = "",
+) -> Dict[str, Any]:
+    """Read verbatim page text or search keywords across bound courseware PDFs/Markdowns for Agent handout synthesis."""
+    subj = (subject_name or "").strip()
+    res = ensure_fresh_subject_resource(db, subj)
+    if not res or not res.get("indexed_files"):
+        raise ValueError(f"科目《{subj}》尚未绑定外部资料文件")
+
+    doc_files = [f for f in res["indexed_files"] if f.get("role") != "board_photo"]
+    if not doc_files:
+        return {"subject_name": subj, "matches": [], "pages": []}
+
+    q_clean = query.strip().lower()
+    if q_clean:
+        tokens = [t for t in re.split(r"\s+", q_clean) if t]
+        hits: List[Dict[str, Any]] = []
+        import fitz
+
+        for f_idx, fmeta in enumerate(doc_files):
+            fp = Path(str(fmeta.get("path") or ""))
+            if not fp.is_file():
+                continue
+            if fp.suffix.lower() == ".pdf":
+                doc = fitz.open(str(fp))
+                try:
+                    for pidx in range(len(doc)):
+                        ptxt = doc[pidx].get_text("text") or ""
+                        low_t = ptxt.lower()
+                        sc = sum(1 for tok in tokens if tok in low_t)
+                        if sc > 0:
+                            hits.append({
+                                "score": sc,
+                                "file_index": f_idx,
+                                "file_name": fmeta["name"],
+                                "role": fmeta.get("role"),
+                                "page": pidx + 1,
+                                "text": re.sub(r"\n{3,}", "\n\n", ptxt.strip())[:1600],
+                            })
+                finally:
+                    doc.close()
+            elif fp.suffix.lower() in (".md", ".txt"):
+                txt = fp.read_text(encoding="utf-8", errors="replace")
+                if any(tok in txt.lower() for tok in tokens):
+                    hits.append({
+                        "score": sum(1 for tok in tokens if tok in txt.lower()),
+                        "file_index": f_idx,
+                        "file_name": fmeta["name"],
+                        "role": fmeta.get("role"),
+                        "page": 1,
+                        "text": txt[:2500],
+                    })
+        hits.sort(key=lambda x: (-x["score"], x["file_index"], x["page"]))
+        return {"subject_name": subj, "query": query, "hit_count": len(hits), "hits": hits[:18]}
+
+    if file_index < 0 or file_index >= len(doc_files):
+        raise ValueError(f"file_index 超出范围 (0..{len(doc_files) - 1})")
+    target = doc_files[file_index]
+    fp = Path(str(target.get("path") or ""))
+    if not fp.is_file():
+        raise ValueError(f"资料原文件不存在: {target.get('name')}")
+
+    pages_out: List[Dict[str, Any]] = []
+    if fp.suffix.lower() == ".pdf":
+        import fitz
+
+        doc = fitz.open(str(fp))
+        try:
+            s_p = max(1, int(start_page))
+            e_p = min(len(doc), max(s_p, int(end_page)), s_p + 29)
+            for pno in range(s_p, e_p + 1):
+                ptxt = doc[pno - 1].get_text("text") or ""
+                pages_out.append({
+                    "page": pno,
+                    "text": re.sub(r"\n{3,}", "\n\n", ptxt.strip()),
+                })
+        finally:
+            doc.close()
+    else:
+        txt = fp.read_text(encoding="utf-8", errors="replace")
+        pages_out.append({"page": 1, "text": txt[:18000]})
+
+    return {
+        "subject_name": subj,
+        "file_index": file_index,
+        "file_name": target["name"],
+        "role": target.get("role"),
+        "page_count": target.get("page_count"),
+        "pages": pages_out,
+    }
+
+
+def ensure_fresh_subject_resource(db: Database, subject_name: str) -> Optional[Dict[str, Any]]:
+    """Auto-detect newly added/modified files in bound courseware folders (<2ms stat check) and re-index on change."""
+    subj = (subject_name or "").strip()
+    if not subj:
+        return None
+    res = db.get_subject_resource(subj)
+    if not res or not res.get("folder_paths"):
+        return res
+    try:
+        _, disk_cands = _collect_bound_folder_candidates(res["folder_paths"])
+        disk_sig = [(str(fp.resolve()), int(fp.stat().st_size)) for fp in disk_cands]
+        cached_sig = [(str(f.get("path") or ""), int(f.get("size_bytes") or 0)) for f in (res.get("indexed_files") or [])]
+        if disk_sig != cached_sig:
+            return index_subject_resource_folders(db, subj, res["folder_paths"], notes=res.get("notes") or "")
+    except Exception:
+        pass
+    return res
+
+
+def ensure_all_fresh_subject_resources(db: Database) -> Dict[str, Dict[str, Any]]:
+    all_res = db.list_subject_resources()
+    out: Dict[str, Dict[str, Any]] = {}
+    for subj, cfg in all_res.items():
+        refreshed = ensure_fresh_subject_resource(db, subj)
+        out[subj] = refreshed if refreshed is not None else cfg
+    return out
+
+
+def attach_local_board_photos(
+    db: Database,
+    data_dir: Path,
+    session_id: str,
+    items: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """
+    Idempotently copy & attach local blackboard photos (`path`, `offset_ms`, `caption`, `ocr_text`) to a lecture session,
+    deduplicating by deterministic filename hash so repeated syncs update captions/timestamps cleanly without duplicates.
+    """
+    import hashlib
+    import shutil
+
+    sess = db.get_session_detail(session_id)
+    if not sess:
+        raise ValueError(f"找不到课堂批次: {session_id}")
+
+    sess_dir = data_dir / "sessions" / session_id
+    media_dir = sess_dir / "media"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    duration_ms = max(int(sess.get("duration_ms") or 0), 1000)
+
+    existing_by_rel = {m["file_rel_path"]: m for m in (sess.get("media") or [])}
+    attached: List[Dict[str, Any]] = []
+
+    for it in items:
+        raw_p = str(it.get("path") or "").strip()
+        if not raw_p:
+            continue
+        fp = Path(raw_p).expanduser().resolve()
+        if not fp.is_file() or fp.suffix.lower() not in SUPPORTED_IMG_EXTS:
+            continue
+        digest = hashlib.sha1(str(fp).encode("utf-8")).hexdigest()[:10]
+        ext = ".jpg" if fp.suffix.lower() == ".jpeg" else fp.suffix.lower()
+        rel_path = f"media/board_{digest}{ext}"
+        dst = sess_dir / rel_path
+        if not dst.is_file():
+            shutil.copy2(str(fp), str(dst))
+
+        off_ms = min(max(int(it.get("offset_ms") or 0), 0), duration_ms)
+        tl = _fmt_rel_hms(off_ms)
+        cap = str(it.get("caption") or fp.stem).strip()
+        ocr_txt = str(it.get("ocr_text") or "").strip()
+
+        if rel_path in existing_by_rel:
+            old_m = existing_by_rel[rel_path]
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE session_media SET caption = ?, ocr_text = ?, offset_ms = ?, time_label = ? WHERE id = ?",
+                    (cap, ocr_txt or old_m.get("ocr_text") or "", off_ms, tl, old_m["id"]),
+                )
+            updated = dict(old_m, caption=cap, ocr_text=ocr_txt or old_m.get("ocr_text") or "", offset_ms=off_ms, time_label=tl)
+            attached.append(updated)
+        else:
+            rec = db.add_session_media(
+                session_id=session_id,
+                kind="board_photo",
+                file_rel_path=rel_path,
+                caption=cap,
+                ocr_text=ocr_txt,
+                offset_ms=off_ms,
+                time_label=tl,
+                page_no=0,
+            )
+            attached.append(rec)
+
+    return attached
 
 
 def export_lesson_plan_markdown(db: Database, data_dir: Path, plan_id: str) -> Dict[str, str]:
@@ -1602,12 +2338,18 @@ def export_lesson_plan_markdown(db: Database, data_dir: Path, plan_id: str) -> D
         if sec.get("source_ref"):
             lines.append(f"_资料锚点：`{sec['source_ref']}`_")
             lines.append("")
+        if sec.get("intuition"):
+            lines.extend([f"- **直觉画面**：{sec['intuition']}", ""])
         if sec.get("summary"):
             lines.extend([str(sec["summary"]), ""])
         if sec.get("formula_latex"):
             lines.extend(["$$", str(sec["formula_latex"]), "$$", ""])
+        for sym in sec.get("symbols") or []:
+            lines.append(f"  - 符号：{sym}")
         for pt in sec.get("key_points") or []:
             lines.append(f"- {pt}")
+        if sec.get("mini_example"):
+            lines.append(f"- **手算小例**：{sec['mini_example']}")
         if sec.get("pitfall"):
             lines.append(f"- **防坑提醒**：{sec['pitfall']}")
         lines.append("")
@@ -1628,6 +2370,8 @@ def export_lesson_plan_markdown(db: Database, data_dir: Path, plan_id: str) -> D
                 lines.extend([f"> **审题提示**：{q['hint']}", ""])
             lines.append("<details><summary>点击展开标准分步解答与防坑点</summary>")
             lines.append("")
+            if q.get("concept_recap"):
+                lines.extend([f"**本题用到的原理**：{q['concept_recap']}", ""])
             for st_idx, st in enumerate(q.get("solution_steps") or [], 1):
                 lines.append(f"{st_idx}. {st}")
             if q.get("answer_latex"):

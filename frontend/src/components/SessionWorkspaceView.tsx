@@ -9,6 +9,7 @@ import {
   ChevronsRight,
   Copy,
   Edit3,
+  FileDown,
   FileText,
   GitMerge,
   GraduationCap,
@@ -16,6 +17,7 @@ import {
   Languages,
   LayoutDashboard,
   ListChecks,
+  Loader2,
   MessageSquareQuote,
   MoreHorizontal,
   Pause,
@@ -107,7 +109,9 @@ interface SessionWorkspaceViewProps {
   onUploadBoardMedia?: (files: File[]) => Promise<void>;
   onDeleteBoardMedia?: (mediaId: number) => void;
   onExportStudyMd?: () => void;
+  onExportStudyPdf?: () => Promise<void>;
   onMergeSiblingSession?: (secondaryId: string) => Promise<void>;
+  onEnrollLecturer?: (lecturerName: string) => Promise<void>;
   onToast?: (msg: string) => void;
   onRescoreAsr?: () => void;
   onRenameSession: (newTitle: string) => Promise<void>;
@@ -171,7 +175,9 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
   onUploadBoardMedia,
   onDeleteBoardMedia,
   onExportStudyMd,
+  onExportStudyPdf,
   onMergeSiblingSession,
+  onEnrollLecturer,
   onToast,
   onRescoreAsr,
   onRenameSession,
@@ -212,18 +218,58 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const splitContainerRef = useRef<HTMLDivElement>(null);
+  const isStudyPrimary =
+    session.analysis_track === 'study' ||
+    preferredDigestMode === 'study' ||
+    Boolean(session.subject_name) ||
+    session.mode === 'classroom';
+  const splitStorageKey = isStudyPrimary ? 'dt_split_study_left_pct' : 'dt_split_left_pct';
+  const defaultLeftPct = isStudyPrimary ? 64 : 46;
   const [leftWidthPct, setLeftWidthPct] = useState<number>(() => {
     try {
-      const saved = Number(localStorage.getItem('dt_split_left_pct'));
-      if (Number.isFinite(saved) && saved >= 22 && saved <= 76) return saved;
+      const saved = Number(localStorage.getItem(splitStorageKey));
+      if (Number.isFinite(saved) && saved >= 26 && saved <= 82) return saved;
     } catch {}
-    return 42;
+    return defaultLeftPct;
   });
+
+  useEffect(() => {
+    try {
+      const saved = Number(localStorage.getItem(splitStorageKey));
+      if (Number.isFinite(saved) && saved >= 26 && saved <= 82) {
+        setLeftWidthPct(saved);
+        return;
+      }
+    } catch {}
+    setLeftWidthPct(defaultLeftPct);
+  }, [splitStorageKey, defaultLeftPct]);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const [outlineExpanded, setOutlineExpanded] = useState(true);
   const [agentModalOpen, setAgentModalOpen] = useState(false);
   const [agentDiag, setAgentDiag] = useState<any | null>(null);
   const [loadingAgentDiag, setLoadingAgentDiag] = useState(false);
+  const [enrollingLecturer, setEnrollingLecturer] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  const inferredLecturerName = useMemo(() => {
+    const genericLabels = new Set(['授课讲师', '课堂讲师', '旁人/课堂交谈', '课前/课间交流', '本人']);
+    for (const sp of speakers) {
+      if (sp.is_wearer && sp.name) genericLabels.add(sp.name.trim());
+    }
+    for (const seg of session.segments) {
+      const nm = (seg.speaker_name || '').trim();
+      if (nm && !genericLabels.has(nm) && !nm.startsWith('发言人')) return nm;
+    }
+    const mc = (session.matched_course || '').trim();
+    const mParen = mc.match(/[（(]([^）)]+)[）)]/);
+    if (mParen && mParen[1]) return mParen[1].trim();
+    return session.subject_name ? `${session.subject_name}讲师` : '';
+  }, [session.id, session.segments, session.matched_course, session.subject_name, speakers]);
+
+  const [lecturerDraft, setLecturerDraft] = useState(inferredLecturerName);
+  useEffect(() => {
+    setLecturerDraft(inferredLecturerName);
+  }, [session.id, inferredLecturerName]);
 
   const openAgentRefineModal = async () => {
     setAgentModalOpen(true);
@@ -262,13 +308,15 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
       session.analysis_track === 'both';
     const sibs: any[] = agentDiag?.sibling_sessions || [];
     const resFiles: any[] = agentDiag?.subject_resources?.indexed_files || [];
+    const docOnly = resFiles.filter((f: any) => f.role !== 'board_photo');
+    const boardCnt = resFiles.length - docOnly.length;
     const sibLine =
       sibs.length > 0
         ? `\n2. 检测到同日对照录音批次：${sibs.map((s) => `\`${s.id}\`（${s.title}，均值 ${s.mean_rms_db ?? '—'}dB）`).join('、')}，请一并拉取交叉比对补全漏字，并调用 \`merge_sessions\` 将副机位录音归档划一；`
         : '\n2. 检查远场低音量或同音术语识别偏差并按句修正（保留原始转写）；';
     const resLine =
       resFiles.length > 0
-        ? `\n3. 结合本科目已绑定的 ${resFiles.length} 份外部教材与笔记资料（${resFiles.map((f) => f.name).join('、')}）进行多维印证，在 \`source_ref\` 中标明具体章节页码；`
+        ? `\n3. 重点参考本科目已识别的 ${docOnly.length} 份课件/习题集（${docOnly.map((f: any) => f.name).join('、')}）${boardCnt > 0 ? `及 ${boardCnt} 张课堂板书实拍` : ''}，调用 \`daytrace(action="read_courseware", payload={"subject_name": "${session.subject_name || ''}", "file_index": 0, "start_page": 1, "end_page": 20})\` 读取对应章节原页与原题全文逐行对齐推导，并在 \`source_ref\` 中标明精确页码；`
         : '\n3. 对照前后讲次保持符号体系一致，对杂音遮盖片段填入 `uncertain_ranges` 诚实标注；';
     const writeStep = isStudy
       ? `\n4. 双产出同步写回（默认同时生成纪要与讲义，不要只写讲义）：先调用 \`daytrace(action="writeback_study", session_id="${session.id}", payload=...)\` 写回学科讲义，再调用 \`daytrace(action="writeback_general", session_id="${session.id}", payload={..., "target_track": "both"})\` 写回结构化课堂纪要（纪要正文与要点中的数学符号同样用 \`$...$\` 包裹）。`
@@ -291,10 +339,10 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
       const rect = container.getBoundingClientRect();
       if (rect.width <= 120) return;
       const rawPct = ((ev.clientX - rect.left) / rect.width) * 100;
-      const clamped = Math.round(Math.min(76, Math.max(22, rawPct)) * 10) / 10;
+      const clamped = Math.round(Math.min(82, Math.max(26, rawPct)) * 10) / 10;
       setLeftWidthPct(clamped);
       try {
-        localStorage.setItem('dt_split_left_pct', String(clamped));
+        localStorage.setItem(splitStorageKey, String(clamped));
       } catch {}
     };
     const up = () => {
@@ -313,9 +361,9 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
   };
 
   const resetSplitWidth = () => {
-    setLeftWidthPct(42);
+    setLeftWidthPct(defaultLeftPct);
     try {
-      localStorage.setItem('dt_split_left_pct', '42');
+      localStorage.setItem(splitStorageKey, String(defaultLeftPct));
     } catch {}
   };
 
@@ -886,6 +934,26 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
             <span className="hidden sm:inline">交给 Agent 精炼</span>
           </button>
 
+          {leftTab === 'digest' && digestTrackView === 'study' && onExportStudyPdf && !session.id.startsWith('demo_sess_') && (
+            <button
+              type="button"
+              disabled={exportingPdf}
+              onClick={async () => {
+                setExportingPdf(true);
+                try {
+                  await onExportStudyPdf();
+                } finally {
+                  setExportingPdf(false);
+                }
+              }}
+              title="导出排版对齐、不截断公式与配图的无缝单页矢量长 PDF（适合平板或电脑精读）"
+              className="btn-primary !h-7 !px-3 !text-[12px]"
+            >
+              {exportingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{exportingPdf ? '生成长PDF…' : '导出长PDF'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -895,11 +963,11 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
                 onOpenExportMd();
               }
             }}
-            className="btn-primary !h-7 !px-3"
+            className={leftTab === 'digest' && digestTrackView === 'study' ? 'btn-secondary !h-7 !px-2.5 !text-[12px]' : 'btn-primary !h-7 !px-3'}
           >
             <Share2 className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">
-              {leftTab === 'digest' && digestTrackView === 'study' ? '导出讲义' : '导出纪要'}
+              {leftTab === 'digest' && digestTrackView === 'study' ? '导出MD' : '导出纪要'}
             </span>
           </button>
         </div>
@@ -982,9 +1050,9 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
             isDraggingSplit ? '' : 'transition-[width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
           }`}
         >
-          {/* Left Scrollable Body */}
-          <div className="flex-1 overflow-y-auto thin-scroll px-5 sm:px-8 lg:px-10 pt-7 pb-20">
-            <div className={`max-w-[680px] space-y-8 ${rightCollapsed ? 'mx-auto' : ''}`}>
+          {/* Left Scrollable Body: zero top padding on scrollport so sticky jump bars lock flush at top:0 */}
+          <div className="flex-1 overflow-y-auto thin-scroll px-5 sm:px-8 lg:px-12 pb-24">
+            <div className="mx-auto w-full max-w-[840px] pt-7 space-y-8">
               {/* 讲次标题 + 元信息 + 合并后的一行标签 */}
               <div className="space-y-5">
                 <div className="space-y-1.5">
@@ -1101,18 +1169,35 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
                       ));
                     })()}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRightCollapsed(false);
-                      setLeftCollapsed(true);
-                    }}
-                    title="收起左栏"
-                    aria-label="收起左栏"
-                    className="hidden md:inline-flex btn-icon !w-7 !h-7 -mr-1.5"
-                  >
-                    <ChevronsLeft className="w-4 h-4" />
-                  </button>
+                  <div className="hidden md:flex items-center gap-1.5 -mr-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLeftCollapsed(false);
+                        setRightCollapsed((prev) => !prev);
+                      }}
+                      title={rightCollapsed ? '恢复右侧逐字稿对照分栏' : '收起逐字稿，开启全宽专注讲义模式'}
+                      className={`h-7 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        rightCollapsed
+                          ? 'bg-[var(--accent-tint)] text-[var(--accent-ink)]'
+                          : 'text-[var(--ink-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      <span>{rightCollapsed ? '双栏对照' : '专注阅读'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRightCollapsed(false);
+                        setLeftCollapsed(true);
+                      }}
+                      title="收起左栏"
+                      aria-label="收起左栏"
+                      className="btn-icon !w-7 !h-7"
+                    >
+                      <ChevronsLeft className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1162,11 +1247,11 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
                     </div>
                   ) : (
                     <div className="space-y-8">
-                      {/* 纪要分区速跳胶囊栏 (Compact Single-Row Anchor Bar) */}
+                       {/* 纪要分区速跳胶囊栏 (Flush Sticky Anchor Bar, Zero Top Gap) */}
                       {(outlineSections.length > 0 || noteTodos.length > 0 || chapters.length > 0) && (
                         <nav
                           aria-label="纪要目录速跳"
-                          className="sticky top-0 z-10 -mx-1 px-1 py-2 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--line)] flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+                          className="sticky top-0 z-20 -mx-2 px-2 py-2.5 bg-[var(--bg-canvas)]/96 backdrop-blur-md border-b border-[var(--line)] flex flex-wrap items-center gap-1.5"
                         >
                           {[
                             { id: 'gn-overview', label: '核心导读', show: true },
@@ -1421,11 +1506,80 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
               )}
 
               {leftTab === 'speakers' && (
-                <div>
-                  <p className="text-[13px] text-[var(--ink-3)] mb-2">
-                    「归属」会把整条发言人音轨绑定到真实人物，并更新声纹库。
-                  </p>
-                  {sessionSpeakers.map((sp) => {
+                <div className="space-y-4">
+                  {onEnrollLecturer && (isStudyPrimary || Boolean(session.matched_course)) && (() => {
+                    const matchedProfile = speakers.find(
+                      (s) => !s.is_wearer && s.name.trim() === lecturerDraft.trim() && s.has_voiceprint
+                    );
+                    return (
+                      <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <GraduationCap className="w-4 h-4 text-[var(--accent-ink)] shrink-0" />
+                            <span className="text-[13px] font-semibold text-[var(--ink-primary)]">
+                              讲师声纹建档与抗串音增强
+                            </span>
+                          </div>
+                          {matchedProfile ? (
+                            <span className="rounded-full bg-emerald-500/14 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                              已建档 · {matchedProfile.sample_count} 组正样本 / {matchedProfile.negative_count || 0} 组抗串音样本
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-[var(--accent-tint)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-ink)]">
+                              待建档
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[12px] leading-[19px] text-[var(--ink-secondary)]">
+                          自动从本讲筛选高信噪比、无近场抢麦的讲师长句提取 192 维 ERes2NetV2 多原型声纹，同时采集旁人窃语作为排斥样本，并回溯同步本科目历史课程。
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={lecturerDraft}
+                            onChange={(e) => setLecturerDraft(e.target.value)}
+                            placeholder="输入授课老师姓名，如 张老师 / Prof. Martin"
+                            className="flex-1 min-w-[180px] h-8 rounded-lg bg-[var(--bg-canvas)] border border-[var(--line)] px-2.5 text-[12.5px] text-[var(--ink-primary)] placeholder:text-[var(--ink-4)] focus:outline-none focus:border-[var(--accent)]"
+                          />
+                          <button
+                            type="button"
+                            disabled={enrollingLecturer || !lecturerDraft.trim()}
+                            onClick={async () => {
+                              if (!lecturerDraft.trim()) return;
+                              setEnrollingLecturer(true);
+                              try {
+                                await onEnrollLecturer(lecturerDraft.trim());
+                              } catch (err: any) {
+                                onToast?.(`讲师声纹建档失败：${err.message || err}`);
+                              } finally {
+                                setEnrollingLecturer(false);
+                              }
+                            }}
+                            className="btn-primary !h-8 !px-3 !text-[12px] shrink-0"
+                          >
+                            {enrollingLecturer ? (
+                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <UserCheck className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {enrollingLecturer
+                                ? '正在提取声纹…'
+                                : matchedProfile
+                                ? '追加强化讲师声纹'
+                                : '一键建立讲师声纹'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  <div>
+                    <p className="text-[13px] text-[var(--ink-3)] mb-2">
+                      「归属」会把整条发言人音轨绑定到真实人物，并更新声纹库。
+                    </p>
+                    {sessionSpeakers.map((sp) => {
                     const isFiltered = speakerFilter === sp.name;
                     const isSolo = soloSpeaker === sp.name;
                     return (
@@ -1490,6 +1644,7 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
                       </div>
                     );
                   })}
+                  </div>
                 </div>
               )}
 
@@ -1769,7 +1924,7 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
               paragraphs.length === 0 ? (
                 <div className="py-20 text-center text-sm text-[var(--ink-3)]">没有匹配的文字记录</div>
               ) : (
-                <div className="max-w-[640px] space-y-7 pb-8">
+                <div className="mx-auto w-full max-w-[700px] space-y-7 pb-8">
                   {paragraphs.map((para) => {
                     const spkColor = resolveColor(speakers, para.speaker_id, para.speaker_name);
                     return (

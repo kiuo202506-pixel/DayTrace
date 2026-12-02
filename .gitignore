@@ -35,6 +35,7 @@ models/
 .mypy_cache/
 frontend/node_modules/
 frontend/dist/
+dist_release/
 _归档_*/
 Thumbs.db
 .DS_Store

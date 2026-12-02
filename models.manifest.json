@@ -1,0 +1,85 @@
+{
+  "schema": "daytrace.models.manifest.v1",
+  "updated_at": "2026-12-02",
+  "default_root": "./models/modelscope",
+  "tiers": {
+    "web_only": {
+      "label": "Tier 0 · 纯 Web 工作台与外部 Agent 协同模式",
+      "vram_requirement": "0 MB（纯 CPU 即可，无需显卡）",
+      "disk_size_approx": "0 MB 模型体积",
+      "description": "完整运行课程书架、外部课件索引、无缝矢量长 PDF 导出、待办课表与 MCP Server，适合轻薄本或仅查看/精修已有记录。",
+      "models": []
+    },
+    "fast": {
+      "label": "Tier 1 · 轻量声纹与中文高速转写包",
+      "vram_requirement": "4 GB 显存（无独显时可自动退回 CPU 运行）",
+      "disk_size_approx": "1.1 GB",
+      "description": "包含高灵敏语音活动检测、192 维高精度声纹识别与中英高速转写模型，满足日常会议与普通课堂分轨。",
+      "models": ["fsmn_vad", "eres2netv2_sv", "seaco_paraformer", "ct_punc"]
+    },
+    "flagship": {
+      "label": "Tier 2 · 旗舰远场多语种与毫秒级字词声纹全量包（推荐）",
+      "vram_requirement": "8 GB 及以上 NVIDIA CUDA 显卡（bf16/fp16）",
+      "disk_size_approx": "5.6 GB",
+      "description": "在 Tier 1 基础上增加 Qwen3-ASR-1.7B 远场抗混响多语种模型与 ForcedAligner-0.6B 字级对齐器，支持外教口音课堂与多人快节奏插话分轨。",
+      "models": [
+        "fsmn_vad",
+        "eres2netv2_sv",
+        "seaco_paraformer",
+        "ct_punc",
+        "qwen3_asr_1_7b",
+        "qwen3_forced_aligner_0_6b"
+      ]
+    }
+  },
+  "models": {
+    "fsmn_vad": {
+      "role": "语音端点检测 (VAD)",
+      "modelscope_id": "iic/speech_fsmn_vad_zh-cn-16k-common-pytorch",
+      "huggingface_id": "funasr/fsmn-vad",
+      "local_rel_dir": "iic/speech_fsmn_vad_zh-cn-16k-common-pytorch",
+      "size_mb": 16,
+      "config_key": "funasr_cache_dir"
+    },
+    "eres2netv2_sv": {
+      "role": "192 维多尺度声纹主干 (Speaker Verification)",
+      "modelscope_id": "iic/speech_eres2netv2w24s4ep4_sv_zh-cn_16k-common",
+      "huggingface_id": "funasr/eres2netv2",
+      "local_rel_dir": "iic/speech_eres2netv2w24s4ep4_sv_zh-cn_16k-common",
+      "size_mb": 98,
+      "config_key": "funasr_cache_dir"
+    },
+    "seaco_paraformer": {
+      "role": "热词增强高速语音转写 (Fast ASR)",
+      "modelscope_id": "iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch",
+      "huggingface_id": "funasr/seaco-paraformer",
+      "local_rel_dir": "iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch",
+      "size_mb": 860,
+      "config_key": "funasr_cache_dir"
+    },
+    "ct_punc": {
+      "role": "中英双语标点恢复 (Punctuation)",
+      "modelscope_id": "iic/punc_ct-transformer_cn-en-common-vocab471067-large",
+      "huggingface_id": "funasr/ct-punc",
+      "local_rel_dir": "iic/punc_ct-transformer_cn-en-common-vocab471067-large",
+      "size_mb": 290,
+      "config_key": "funasr_cache_dir"
+    },
+    "qwen3_asr_1_7b": {
+      "role": "旗舰远场多语种语音识别 (Flagship Audio-LLM ASR)",
+      "modelscope_id": "Qwen/Qwen3-ASR-1.7B",
+      "huggingface_id": "Qwen/Qwen3-ASR-1.7B",
+      "local_rel_dir": "Qwen/Qwen3-ASR-1.7B",
+      "size_mb": 3450,
+      "config_key": "qwen3_asr_model_dir"
+    },
+    "qwen3_forced_aligner_0_6b": {
+      "role": "毫秒级字词时间戳强制对齐 (Character Forced Aligner)",
+      "modelscope_id": "Qwen/Qwen3-ForcedAligner-0.6B",
+      "huggingface_id": "Qwen/Qwen3-ForcedAligner-0.6B",
+      "local_rel_dir": "Qwen/Qwen3-ForcedAligner-0.6B",
+      "size_mb": 1240,
+      "config_key": "qwen3_aligner_model_dir"
+    }
+  }
+}

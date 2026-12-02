@@ -87,30 +87,36 @@ def condition_farfield_wav(
 ) -> str:
     """
     Stage 1 Acoustic Conditioning directly from original source precision (preserving 32-bit float pcm_f32le headroom!):
-    - Explicit manual pre-gain (`gain_boost_db > 0`): applies user/agent pre-gain + speech dynaudnorm + brickwall limiter.
-    - Ultra-quiet 32-bit float / far-field recordings (`rms_db < -34.0dB`, e.g. -45dB back-row Mic Pro):
-      applies +6..+18dB float pre-gain BEFORE quantization + 88..7800Hz speech band-pass + dynaudnorm (up to +22dB)
-      + alimiter=0.89 so -45dB distant lecturer speech reaches a crisp -18.5dB without clipping nearby transients.
+    - Explicit manual pre-gain (`gain_boost_db > 0`): applies user/agent pre-gain + anti-ducking compressor + dynaudnorm.
+    - Ultra-quiet 32-bit float / far-field recordings (`rms_db < -34.0dB`, e.g. -48dB back-row Mic Pro with nearby chatter):
+      1) +6..+17.5dB linear float pre-gain BEFORE quantization + 92..7700Hz speech band-pass;
+      2) Downward near-field transient compressor (`threshold=-19dB, ratio=3.5`) tames loud nearby student chatter/bumps
+         so they do NOT duck adjacent far-field lecturer speech;
+      3) Fast-recovery `dynaudnorm` (`f=200:g=13:p=0.85`, 2.6s local window instead of 6.25s) lifts -49dB distant speech
+         cleanly into Qwen3-ASR's -16dB..-15dB sweet spot without limiter pumping.
     - Moderate classroom / far-field (`mode == 'classroom'` or `rms_db < -28.0dB`):
-      88..7800Hz band-pass + dynaudnorm (up to +18dB) + alimiter=0.91.
+      92..7700Hz band-pass + gentle near-field compressor + fast-recovery dynaudnorm + alimiter=0.90.
     - Standard slightly quiet (`rms_db < -22.5dB`): gentle 85Hz high-pass + linear gain + limiter.
     """
     if gain_boost_db > 0.1:
         pre_db = round(min(max(float(gain_boost_db), 1.0), 30.0), 1)
         af = (
-            f"pan=mono|c0=c0,highpass=f=88,lowpass=f=7800,volume={pre_db}dB,"
-            "dynaudnorm=f=250:g=25:p=0.90:m=22.0:s=12.0,alimiter=limit=0.89"
+            f"pan=mono|c0=c0,highpass=f=92,lowpass=f=7700,volume={pre_db}dB,"
+            "acompressor=threshold=-19dB:ratio=3.5:attack=10:release=180:makeup=1,"
+            "dynaudnorm=f=200:g=13:p=0.85:m=19.0:s=12.0,alimiter=limit=0.89"
         )
     elif rms_db < -34.0:
-        pre_db = round(min(max(-31.0 - rms_db, 6.0), 18.0), 1)
+        pre_db = round(min(max(-31.5 - rms_db, 6.0), 17.5), 1)
         af = (
-            f"pan=mono|c0=c0,highpass=f=88,lowpass=f=7800,volume={pre_db}dB,"
-            "dynaudnorm=f=250:g=25:p=0.90:m=22.0:s=12.0,alimiter=limit=0.89"
+            f"pan=mono|c0=c0,highpass=f=92,lowpass=f=7700,volume={pre_db}dB,"
+            "acompressor=threshold=-19dB:ratio=3.5:attack=10:release=180:makeup=1,"
+            "dynaudnorm=f=200:g=13:p=0.85:m=19.0:s=12.0,alimiter=limit=0.89"
         )
     elif mode == "classroom" or rms_db < -28.0:
         af = (
-            "pan=mono|c0=c0,highpass=f=88,lowpass=f=7800,"
-            "dynaudnorm=f=280:g=23:p=0.90:m=18.0:s=12.0,alimiter=limit=0.91"
+            "pan=mono|c0=c0,highpass=f=90,lowpass=f=7700,"
+            "acompressor=threshold=-18dB:ratio=3.0:attack=10:release=180:makeup=1,"
+            "dynaudnorm=f=220:g=15:p=0.86:m=17.5:s=12.0,alimiter=limit=0.90"
         )
     else:
         gain_db = round(min(max(-20.5 - rms_db, 2.5), 8.5), 1)
@@ -134,6 +140,7 @@ def build_semantic_windows_with_subvad(
     max_pause_merge_ms: int = 1450,
     pad_ms: int = 260,
     classroom_mode: bool = False,
+    raw_samples: Optional[np.ndarray] = None,
 ) -> List[Dict[str, Any]]:
     """
     Merge micro-VAD intervals ONLY across brief natural speech pauses (<=850ms) up to 13.5s,
@@ -178,8 +185,22 @@ def build_semantic_windows_with_subvad(
             cur_st, cur_en = a, b
             cur_subs = [[a, b]]
         elif (a - cur_en) <= max_pause_merge_ms and (b - cur_st) <= target_max_ms:
-            cur_en = max(cur_en, b)
-            cur_subs.append([a, b])
+            # Never merge near-field student chatter (-26dB) with far-field lecturer speech (-48dB) into one ASR window!
+            level_jump = False
+            if classroom_mode and raw_samples is not None and cur_subs:
+                prev_a, prev_b = cur_subs[-1]
+                if (prev_b - prev_a) >= 400 and (b - a) >= 400:
+                    r_prev = calc_rms_db(raw_samples[max(0, prev_a * 16): min(raw_samples.size, prev_b * 16)])
+                    r_next = calc_rms_db(raw_samples[max(0, a * 16): min(raw_samples.size, b * 16)])
+                    if abs(r_next - r_prev) >= 7.5:
+                        level_jump = True
+            if level_jump:
+                raw_windows.append({"start_ms": cur_st, "end_ms": cur_en, "subs": cur_subs})
+                cur_st, cur_en = a, b
+                cur_subs = [[a, b]]
+            else:
+                cur_en = max(cur_en, b)
+                cur_subs.append([a, b])
         else:
             raw_windows.append({"start_ms": cur_st, "end_ms": cur_en, "subs": cur_subs})
             cur_st, cur_en = a, b
@@ -1119,20 +1140,31 @@ def main() -> int:
             decode_to_16k_wav(src_path, wav_16k, ffmpeg_bin)
             samples = read_wav_float32(wav_16k)
             file_rms_db = calc_rms_db(samples)
+            # Outlier-resistant frame RMS (p50/p75) so brief +14dB desk bumps or nearby shouts never mask -49dB back-row speech
+            if samples.size >= 32000:
+                n_f = (samples.size // 16000) * 16000
+                fr_rms = np.sqrt(np.mean(np.square(samples[:n_f].reshape(-1, 16000).astype(np.float64)), axis=1) + 1e-12)
+                fr_db = 20.0 * np.log10(np.maximum(fr_rms, 1e-6))
+                file_p50_db = round(float(np.percentile(fr_db, 50)), 2)
+                file_p75_db = round(float(np.percentile(fr_db, 75)), 2)
+            else:
+                file_p50_db = file_rms_db
+                file_p75_db = file_rms_db
+            eff_rms_db = min(file_rms_db, file_p75_db) if mode == "classroom" else min(file_rms_db, file_p75_db + 2.0)
 
             asr_wav = wav_16k
             cond_samples = samples
             if (
                 gain_boost_db > 0.1
                 or asr_engine in ("qwen3_asr", "glm_asr")
-                or file_rms_db < -22.5
+                or eff_rms_db < -22.5
                 or mode == "classroom"
             ):
                 cond_wav = os.path.join(tmpdir, f"f_{f_idx:03d}_cond.wav")
                 cand_wav = condition_farfield_wav(
                     src_path,
                     cond_wav,
-                    file_rms_db,
+                    eff_rms_db,
                     ffmpeg_bin,
                     mode=mode,
                     gain_boost_db=gain_boost_db,
@@ -1142,7 +1174,7 @@ def main() -> int:
                     cond_samples = read_wav_float32(asr_wav)
 
             use_boosted_playback = (
-                asr_wav != wav_16k and (gain_boost_db > 0.1 or file_rms_db < -26.5 or mode == "classroom")
+                asr_wav != wav_16k and (gain_boost_db > 0.1 or eff_rms_db < -26.5 or mode == "classroom")
             )
             playback_wavs.append(asr_wav if use_boosted_playback else wav_16k)
             boosted_rms_db = calc_rms_db(cond_samples) if asr_wav != wav_16k else file_rms_db
@@ -1162,9 +1194,10 @@ def main() -> int:
                     max_pause_merge_ms=pause_mrg,
                     pad_ms=260 if mode == "classroom" else 180,
                     classroom_mode=(mode == "classroom"),
+                    raw_samples=samples,
                 )
                 log(
-                    f"[Worker] 语义窗口切分 {f_meta['name']} (原始响度 {file_rms_db} dB -> 增益后 {boosted_rms_db} dB): "
+                    f"[Worker] 语义窗口切分 {f_meta['name']} (原始响度 {file_rms_db} dB / 中位 {file_p50_db} dB -> 增益后 {boosted_rms_db} dB): "
                     f"{len(windows)} 个有效人声窗口"
                 )
 
@@ -1174,7 +1207,8 @@ def main() -> int:
                 "asr_wav": asr_wav,
                 "samples": samples,
                 "play_samples": cond_samples if use_boosted_playback else samples,
-                "file_rms_db": file_rms_db,
+                "file_rms_db": eff_rms_db,
+                "file_p50_db": file_p50_db,
                 "boosted_rms_db": boosted_rms_db,
                 "windows": windows,
             })
@@ -1296,7 +1330,7 @@ def main() -> int:
                     file_start_dt = anchor
                     break
 
-            for s in sents:
+            for s_idx, s in enumerate(sents):
                 st_ms = max(int(s["start_ms"]), 0)
                 en_ms = min(max(int(s["end_ms"]), st_ms + 300), int(samples.size / 16))
                 chunk = samples[st_ms * 16: en_ms * 16]
@@ -1305,6 +1339,8 @@ def main() -> int:
                     continue
                 if play_chunk.size < 1600:
                     play_chunk = chunk
+                prev_gap_ms = (st_ms - int(sents[s_idx - 1]["end_ms"])) if s_idx > 0 else 9999
+                next_gap_ms = (int(sents[s_idx + 1]["start_ms"]) - en_ms) if s_idx + 1 < len(sents) else 9999
 
                 text_val = apply_fuzzy_hotwords(s["text"], hotword_rule_lines)
                 for wrong_t, right_t in term_fixes.items():
@@ -1361,12 +1397,30 @@ def main() -> int:
                         export_opus_clip(play_chunk, clips_dir / clip_name, ffmpeg_bin)
                     nf_metrics = compute_segment_nearfield_metrics(chunk)
                     rms_val = nf_metrics["rms_db"]
-                    # In classroom mode on long lectures, only extract SV embedding on louder near-field candidates or >=1.2s clips
-                    if mode == "classroom" and rms_val < -26.0 and len(sents) > 80:
+                    # Extract ERes2NetV2 embeddings on all >=850ms classroom segments (~1.5s GPU total per lecture)
+                    # so lecturer voiceprint enrollment and target-speaker chatter filtering have 100% coverage!
+                    if mode == "classroom" and (en_ms - st_ms) < 850 and rms_val < -36.0 and len(sents) > 120:
                         emb = []
                     else:
-                        emb_chunk = emb_source_samples[st_ms * 16: min(en_ms * 16, emb_source_samples.size)]
+                        # Clamp 180ms off rapid speaker-change boundaries (<320ms gap) when utterance >= 1350ms
+                        # so adjacent speaker coarticulation/reverb never contaminates the segment voiceprint!
+                        dur_seg = en_ms - st_ms
+                        trim_l = 180 if (dur_seg >= 1350 and prev_gap_ms <= 320) else 0
+                        trim_r = 180 if (dur_seg >= 1350 and next_gap_ms <= 320) else 0
+                        eff_st = st_ms + trim_l
+                        eff_en = max(eff_st + 650, en_ms - trim_r) if dur_seg >= 1350 else en_ms
+                        emb_chunk = emb_source_samples[eff_st * 16: min(eff_en * 16, emb_source_samples.size)]
                         emb = extract_campplus_embedding(m_sv, emb_chunk if emb_chunk.size >= 1600 else play_chunk)
+                        # Intra-segment speaker turn consistency check on >=2.0s conversational turns
+                        if mode != "classroom" and dur_seg >= 2000 and emb_chunk.size >= 25600:
+                            mid_i = emb_chunk.size // 2
+                            el = extract_campplus_embedding(m_sv, emb_chunk[:mid_i])
+                            er = extract_campplus_embedding(m_sv, emb_chunk[mid_i:])
+                            if el and er:
+                                nf_metrics["intra_purity"] = round(
+                                    float(np.dot(np.asarray(el, dtype=np.float32), np.asarray(er, dtype=np.float32))),
+                                    4,
+                                )
                     all_segments.append({
                         "seq_idx": seg_counter,
                         "start_ms": global_offset_ms + st_ms,

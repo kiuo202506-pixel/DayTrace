@@ -1,0 +1,10 @@
+# DayTrace 本地离线声学转写与 192 维声纹可选加速依赖
+# 安装前请先根据本机显卡安装对应版本的 PyTorch（示例 CUDA 12.4）：
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
+
+-r requirements.txt
+funasr>=1.1.14
+modelscope>=1.18.0
+huggingface_hub>=0.25.0
+qwen-asr>=0.0.5
+playwright>=1.48.0

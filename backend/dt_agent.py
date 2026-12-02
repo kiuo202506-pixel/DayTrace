@@ -156,6 +156,8 @@ TOOL_DEF = {
                     "writeback_general",
                     "merge_sessions",
                     "bind_subject_resources",
+                    "rescan_resources",
+                    "read_courseware",
                     "lesson_context",
                     "writeback_lesson_plan",
                     "writeback_card",
@@ -285,6 +287,27 @@ def dispatch_tool_action(args: Dict[str, Any]) -> Dict[str, Any]:
     if action == "bind_subject_resources":
         body = dict(args.get("payload") or {})
         return call_daytrace("POST", "/api/agent/study/resources", json_body=body)
+    if action == "rescan_resources":
+        subj = (args.get("q") or (args.get("payload") or {}).get("subject_name") or "").strip()
+        if not subj:
+            raise ValueError("action=rescan_resources 需要提供 q (科目名称)")
+        return call_daytrace("POST", "/api/agent/study/resources/rescan", json_body={"subject_name": subj})
+    if action == "read_courseware":
+        pl = dict(args.get("payload") or {})
+        subj = (pl.get("subject_name") or args.get("q") or "").strip()
+        if not subj:
+            raise ValueError("action=read_courseware 需要提供 payload.subject_name 或 q")
+        return call_daytrace(
+            "GET",
+            "/api/agent/study/resource-content",
+            {
+                "subject": subj,
+                "file_index": pl.get("file_index", 0),
+                "start_page": pl.get("start_page", 1),
+                "end_page": pl.get("end_page", 15),
+                "q": pl.get("query") or "",
+            },
+        )
     if action == "lesson_context":
         subj = (args.get("q") or (args.get("payload") or {}).get("subject_name") or "").strip()
         if not subj:

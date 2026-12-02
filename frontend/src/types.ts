@@ -113,6 +113,84 @@ export interface SubjectCramSheet {
   updated_at?: string;
 }
 
+export interface TextbookDerivationStep {
+  title?: string;
+  step_label?: string;
+  prose?: string;
+  latex_block?: string;
+  explanation?: string;
+}
+
+export interface StudyVariantDrill {
+  title: string;
+  source_badge?: string;
+  prompt: string;
+  latex_block?: string;
+  conclusion?: string;
+}
+
+export interface StudyPracticeExercise {
+  id: string;
+  category: '理解题' | '变式题' | '综合题' | string;
+  source_badge?: string;
+  topic?: string;
+  question: string;
+  given?: string[];
+  find?: string[];
+  svg_diagram?: string;
+  svg_caption?: string;
+  hint?: string;
+  structured_steps?: TextbookDerivationStep[];
+  answer_latex?: string;
+  answer_text?: string;
+  verification_note?: string;
+}
+
+export interface StudySelfCheckQuestion {
+  question: string;
+  answer_cue?: string;
+}
+
+export interface StudyPitfallRow {
+  scene: string;
+  common_error: string;
+  correct_handling: string;
+}
+
+export interface TextbookComparisonCase {
+  title: string;
+  subtitle?: string;
+  steps: {
+    label?: string;
+    prose?: string;
+    latex_block?: string;
+  }[];
+  conclusion: string;
+}
+
+export interface StudyConceptTutorial {
+  title: string;
+  source_badge?: string;
+  core_question?: string;
+  why_it_matters?: string;
+  intuition?: string;
+  svg_diagram?: string;
+  svg_caption?: string;
+  formula_latex?: string;
+  symbols?: string[];
+  derivation_steps?: string[];
+  structured_steps?: TextbookDerivationStep[];
+  mini_example?: string;
+  physical_judgment?: string;
+  common_confusion?: string;
+  correction_note?: string;
+  variant_drill?: StudyVariantDrill;
+  teacher_note?: string;
+  source_ref?: string;
+  time_label: string;
+  start_ms: number;
+}
+
 export interface StudyExamSignal {
   point: string;
   importance: '必考' | '高频' | '易错' | string;
@@ -125,6 +203,8 @@ export interface StudyExamSignal {
 export interface StudyFormulaItem {
   name: string;
   latex: string;
+  physical_meaning?: string;
+  symbols?: string[];
   condition: string;
   usage: string;
   source_ref?: string;
@@ -134,8 +214,23 @@ export interface StudyFormulaItem {
 
 export interface StudyWorkedExample {
   problem: string;
+  source_badge?: string;
+  complexity?: string;
+  core_question?: string;
+  scene_setup?: string;
+  given?: string[];
+  find?: string[];
+  svg_diagram?: string;
+  svg_caption?: string;
+  comparison_cases?: TextbookComparisonCase[];
+  structured_steps?: TextbookDerivationStep[];
   steps: string[];
+  conclusion?: string;
+  physical_check?: string;
   key_trap: string;
+  correction_note?: string;
+  variant_drill?: StudyVariantDrill;
+  teacher_note?: string;
   source_ref?: string;
   time_label: string;
   start_ms: number;
@@ -203,9 +298,14 @@ export interface StudyNotes {
   synthesis_mode?: string;
   lecture_title?: string;
   one_line_takeaway?: string;
+  learning_roadmap?: string[];
+  concept_tutorials?: StudyConceptTutorial[];
   exam_signals?: StudyExamSignal[];
+  pitfall_table?: StudyPitfallRow[];
   formulas_and_theorems?: StudyFormulaItem[];
   worked_examples?: StudyWorkedExample[];
+  practice_exercises?: StudyPracticeExercise[];
+  self_check_questions?: StudySelfCheckQuestion[];
   language_passages?: StudyLanguagePassage[];
   assignments_and_deadlines?: StudyAssignmentItem[];
   bilingual_glossary?: StudyGlossaryItem[];
@@ -235,11 +335,20 @@ export interface SubjectResourceConfig {
 
 export interface StudyLessonPlanSection {
   title: string;
+  core_question?: string;
   source_ref?: string;
+  intuition?: string;
+  svg_diagram?: string;
+  svg_caption?: string;
   summary?: string;
   formula_latex?: string;
+  symbols?: string[];
+  structured_steps?: TextbookDerivationStep[];
   key_points?: string[];
+  mini_example?: string;
+  physical_judgment?: string;
   pitfall?: string;
+  teacher_note?: string;
 }
 
 export interface StudyPracticeItem {
@@ -248,12 +357,21 @@ export interface StudyPracticeItem {
   kind?: string;
   source_ref?: string;
   question: string;
+  given?: string[];
+  find?: string[];
+  svg_diagram?: string;
+  svg_caption?: string;
   options?: string[];
   hint?: string;
+  concept_recap?: string;
+  comparison_cases?: TextbookComparisonCase[];
+  structured_steps?: TextbookDerivationStep[];
   solution_steps: string[];
   answer_latex?: string;
   answer_text?: string;
+  physical_check?: string;
   trap?: string;
+  teacher_note?: string;
 }
 
 export interface StudyLessonPlan {
@@ -292,6 +410,7 @@ export interface StudySubjectSummary {
   session_count: number;
   total_duration_ms: number;
   speech_duration_ms: number;
+  concept_count?: number;
   exam_signal_count: number;
   formula_count: number;
   example_count: number;
@@ -325,6 +444,7 @@ export interface StudyHubOverview {
     asr_engine: string;
     analysis_track: AnalysisTrack;
     one_line_takeaway: string;
+    concept_count?: number;
     exam_signal_count: number;
     formula_count: number;
     example_count: number;

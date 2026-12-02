@@ -29,6 +29,11 @@ from .daily_hub import (
     synthesize_daily_report,
 )
 from .db import Database, now_iso
+from .pdf_exporter import (
+    export_lesson_plan_long_pdf,
+    export_session_study_long_pdf,
+    export_subject_compiled_long_pdf,
+)
 from .device_sync import AUDIO_EXTENSIONS, scan_removable_recorders, stage_and_verify_files
 from .hotword_rag import apply_fuzzy_hotwords
 from .postprocess import (
@@ -41,6 +46,7 @@ from .postprocess import (
     validate_llm_endpoint_safety,
 )
 from .study_hub import (
+    attach_local_board_photos,
     build_study_hub_overview,
     export_lesson_plan_markdown,
     export_study_markdown,
@@ -49,6 +55,7 @@ from .study_hub import (
     ingest_session_board_media,
     init_pending_agent_general_notes,
     init_pending_agent_study_notes,
+    rescan_subject_resources,
     run_session_study_postprocess,
     switch_session_study_version,
     synthesize_subject_cram_sheet,
@@ -85,6 +92,8 @@ from .task_manager import TaskManager
 from .undo_manager import UndoManager
 from .voiceprint import (
     assign_session_speakers,
+    enroll_lecturer_from_session,
+    purify_all_speaker_voiceprints,
     reassign_speaker_and_learn,
     recompute_speaker_centroid,
 )
@@ -1700,6 +1709,70 @@ def api_reassign_speaker(session_id: str, req: ReassignRequest) -> Dict[str, Any
     }
 
 
+class EnrollLecturerRequest(BaseModel):
+    lecturer_name: str = ""
+    subject_name: str = ""
+    role_note: str = ""
+    comm_note: str = ""
+
+
+class AttachLocalMediaRequest(BaseModel):
+    items: List[Dict[str, Any]] = []
+
+
+@app.post("/api/sessions/{session_id}/enroll-lecturer")
+def api_enroll_lecturer_voiceprint(session_id: str, req: EnrollLecturerRequest) -> Dict[str, Any]:
+    def _embed_clips(worker_items: List[Dict[str, str]], clips_dir: str) -> Dict[str, Any]:
+        return _run_gpu_worker({
+            "task": "embed_only",
+            "sv_model": (CFG.get("voiceprint") or {}).get("sv_model", "auto"),
+            "funasr_cache_dir": CFG["engines"]["funasr_cache_dir"],
+            "ffmpeg_bin": CFG["engines"]["ffmpeg_bin"],
+            "device": CFG["engines"].get("device", "cuda:0"),
+            "clips_dir": clips_dir,
+            "items": worker_items,
+        })
+
+    try:
+        res = enroll_lecturer_from_session(
+            DB,
+            data_dir=DATA_DIR,
+            session_id=session_id,
+            lecturer_name=req.lecturer_name,
+            subject_name=req.subject_name,
+            role_note=req.role_note,
+            comm_note=req.comm_note,
+            ffmpeg_bin=CFG["engines"]["ffmpeg_bin"],
+            embed_worker_fn=_embed_clips,
+            vp_cfg=CFG.get("voiceprint") or {},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    for wf_cache in (DATA_DIR / "sessions").glob("*/waveform_*.json"):
+        wf_cache.unlink(missing_ok=True)
+
+    return {
+        "result": res,
+        "speakers": DB.list_speakers(),
+        "session": DB.get_session_detail(session_id),
+        "sessions": DB.list_sessions(),
+    }
+
+
+@app.post("/api/sessions/{session_id}/attach-local-media")
+def api_attach_local_board_photos(session_id: str, req: AttachLocalMediaRequest) -> Dict[str, Any]:
+    try:
+        attached = attach_local_board_photos(DB, DATA_DIR, session_id=session_id, items=req.items)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {
+        "ok": True,
+        "attached_count": len(attached),
+        "session": DB.get_session_detail(session_id),
+    }
+
+
 @app.patch("/api/segments/{segment_id}")
 def api_patch_segment(segment_id: int, req: PatchSegmentRequest) -> Dict[str, Any]:
     with DB.connect() as conn:
@@ -2237,6 +2310,12 @@ def api_export_markdown(session_id: str, demo: int = 0) -> Dict[str, Any]:
     out_path.write_text(md_content, encoding="utf-8")
 
     return {"path": str(out_path), "markdown": md_content}
+
+
+@app.post("/api/speakers/purify")
+def api_purify_speaker_voiceprints() -> Dict[str, Any]:
+    res = purify_all_speaker_voiceprints(DB, vp_cfg=CFG.get("voiceprint") or {})
+    return res
 
 
 @app.post("/api/speakers")
@@ -3367,6 +3446,10 @@ def api_list_subject_resources(subject: str = "", demo: int = 0) -> Dict[str, An
     return {"resources": DB.list_subject_resources()}
 
 
+class SubjectResourceRescanRequest(BaseModel):
+    subject_name: str
+
+
 @app.post("/api/study/resources")
 def api_save_subject_resources(req: SubjectResourceSaveRequest) -> Dict[str, Any]:
     try:
@@ -3379,6 +3462,18 @@ def api_save_subject_resources(req: SubjectResourceSaveRequest) -> Dict[str, Any
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"resource": res, "study_hub": build_study_hub_overview(DB)}
+
+
+@app.post("/api/study/resources/rescan")
+def api_rescan_subject_resources(req: SubjectResourceRescanRequest) -> Dict[str, Any]:
+    try:
+        out = rescan_subject_resources(DB, req.subject_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {
+        **out,
+        "study_hub": build_study_hub_overview(DB),
+    }
 
 
 @app.get("/api/study/resources/file")
@@ -3433,6 +3528,81 @@ def api_delete_lesson_plan(plan_id: str) -> Dict[str, Any]:
     if not ok:
         raise HTTPException(status_code=404, detail="找不到该教案")
     return {"ok": True, "study_hub": build_study_hub_overview(DB)}
+
+
+@app.get("/api/sessions/{session_id}/export-study-pdf")
+def api_export_session_study_long_pdf(
+    session_id: str,
+    include_boards: int = 1,
+    demo: int = 0,
+) -> Response:
+    if demo == 1 or session_id.startswith("demo_sess_"):
+        raise HTTPException(status_code=403, detail="演示模式下不执行宿主机本地 PDF 写入，请切回本地工作台导出")
+    try:
+        meta = export_session_study_long_pdf(
+            DB,
+            DATA_DIR,
+            session_id=session_id.strip(),
+            include_boards=bool(include_boards),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return FileResponse(
+        meta["path"],
+        media_type="application/pdf",
+        filename=meta["filename"],
+        content_disposition_type="attachment",
+    )
+
+
+@app.get("/api/study/lesson-plans/{plan_id}/export-pdf")
+def api_export_lesson_plan_long_pdf(
+    plan_id: str,
+    include_answers: int = 1,
+    demo: int = 0,
+) -> Response:
+    if demo == 1 or plan_id.startswith("demo_plan_"):
+        raise HTTPException(status_code=403, detail="演示模式下不执行宿主机本地 PDF 写入，请切回本地工作台导出")
+    try:
+        meta = export_lesson_plan_long_pdf(
+            DB,
+            DATA_DIR,
+            plan_id=plan_id.strip(),
+            include_answers=bool(include_answers),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return FileResponse(
+        meta["path"],
+        media_type="application/pdf",
+        filename=meta["filename"],
+        content_disposition_type="attachment",
+    )
+
+
+@app.get("/api/study/export-pdf")
+def api_export_subject_compiled_long_pdf(
+    subject: str = Query(default=""),
+    include_boards: int = 1,
+    demo: int = 0,
+) -> Response:
+    if demo == 1:
+        raise HTTPException(status_code=403, detail="演示模式下不执行宿主机本地 PDF 写入，请切回本地工作台导出")
+    try:
+        meta = export_subject_compiled_long_pdf(
+            DB,
+            DATA_DIR,
+            subject_name=subject.strip(),
+            include_boards=bool(include_boards),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return FileResponse(
+        meta["path"],
+        media_type="application/pdf",
+        filename=meta["filename"],
+        content_disposition_type="attachment",
+    )
 
 
 app.include_router(create_agent_router(DB, CFG, ingest_audio_files_pipeline))

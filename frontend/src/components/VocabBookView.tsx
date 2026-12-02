@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { VocabBookItem } from '../types';
+import { InlineMathText } from './StudyNotesPanel';
 
 interface VocabBookViewProps {
   items: VocabBookItem[];
@@ -390,17 +391,17 @@ export const VocabBookView: React.FC<VocabBookViewProps> = ({
                     }`}
                   >
                     <div className="text-[13px] font-medium text-[var(--ink-1)]">
-                      {it.meaning}
+                      <InlineMathText text={it.meaning} />
                     </div>
                     {it.collocation && (
                       <div className="text-[12px] text-[var(--ink-2)] bg-[var(--surface-1)] rounded-lg px-2.5 py-1 leading-relaxed">
                         <strong>搭配 / 辨析：</strong>
-                        {it.collocation}
+                        <InlineMathText text={it.collocation} />
                       </div>
                     )}
                     {it.context_sentence && (
                       <div className="text-[11px] text-[var(--ink-3)] italic leading-relaxed">
-                        例：{it.context_sentence}
+                        例：<InlineMathText text={it.context_sentence} />
                       </div>
                     )}
                   </div>

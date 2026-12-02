@@ -1624,7 +1624,29 @@ def get_demo_session_detail(session_id: str) -> Dict[str, Any]:
             "subject_name": "高等工程力学",
             "subject_template": "bilingual_stem",
             "lecture_title": "刚体空间力矩、叉积运算与力螺旋简化",
-            "one_line_takeaway": "求力矩先认准正向标准正交基（direct orthonormal basis），用位矢 $\\vec{OA} \\times \\vec{F}$ 切勿颠倒叉积顺序；换参考点直接套基点变换公式。",
+            "one_line_takeaway": "把一堆杂乱的力简化到同一个观察点 $A$ 时，只需要算清两件事：所有力合起来往哪推（主矢 $\\vec{R}$），以及绕 $A$ 点产生多大的拧转劲（主矩 $\\vec{M}_A$）；换观察点时不必重算每个分力，直接套换点公式即可。",
+            "concept_tutorials": [
+                {
+                    "title": "力对点之矩（Moment of a Force）与右手叉积",
+                    "why_it_matters": "同样用 $40\\,\\text{N}$ 的力推门，推门把手轻松推开，推门轴却纹丝不动——光有力矢量不够，必须定量算出『绕某点拧转的效果』。",
+                    "intuition": "把扳手套在原点 $O$ 的螺母上，手握在 $A$ 点施力 $\\vec{F}$。从螺母 $O$ 指向手握点 $A$ 的有向线段 $\\overrightarrow{OA}$ 就是力臂位矢，拧转效果由 $\\overrightarrow{OA}$ 叉乘 $\\vec{F}$ 决定，顺序绝不能反。",
+                    "formula_latex": "\\vec{M}_O(\\vec{F}) = \\overrightarrow{OA} \\times \\vec{F}",
+                    "symbols": [
+                        "$O$：你选定的矩心（观察参考点，如螺母中心）",
+                        "$A$：力 $\\vec{F}$ 作用线上任意已知点（如手握扳手的位置）",
+                        "$\\overrightarrow{OA}$：从矩心 $O$ 指向作用点 $A$ 的位置矢量（单位 $\\text{m}$）",
+                        "$\\vec{M}_O(\\vec{F})$：力对 $O$ 点的力矩矢量（单位 $\\text{N}\\cdot\\text{m}$，方向遵循右手螺旋）"
+                    ],
+                    "derivation_steps": [
+                        "第一步：在右手标准正交基 $(\\vec{x},\\vec{y},\\vec{z})$ 下写出位矢 $\\overrightarrow{OA}=(x_A,y_A,z_A)$ 与力 $\\vec{F}=(F_x,F_y,F_z)$。",
+                        "第二步：遮住第 1 行算 $x$ 分量：$y_A F_z - z_A F_y$；遮住第 2 行算 $y$ 分量：$z_A F_x - x_A F_z$；遮住第 3 行算 $z$ 分量：$x_A F_y - y_A F_x$。"
+                    ],
+                    "mini_example": "若扳手沿 $x$ 轴长 $0.2\\,\\text{m}$ 即 $\\overrightarrow{OA}=(0.2,0,0)$，手沿 $+y$ 推 $50\\,\\text{N}$ 即 $\\vec{F}=(0,50,0)$，则 $\\vec{M}_O = 0.2\\vec{x}\\times 50\\vec{y} = +10\\vec{z}\\,\\text{N}\\cdot\\text{m}$（逆时针拧紧）。",
+                    "common_confusion": "千万别写成 $\\overrightarrow{AO}\\times\\vec{F}$ 或 $\\vec{F}\\times\\overrightarrow{OA}$，两者都会让整道题正负号全反！",
+                    "time_label": "00:18:10",
+                    "start_ms": 1090000
+                }
+            ],
             "exam_signals": [
                 {
                     "point": "力对点 $O$ 之矩矢量顺序：$\\vec{M}_O(\\vec{F}) = \\vec{OA} \\times \\vec{F}$（位矢在前、力在后）",

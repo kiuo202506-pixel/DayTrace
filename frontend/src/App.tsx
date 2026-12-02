@@ -127,7 +127,7 @@ const DayTraceStudio: React.FC = () => {
   const [appModule, setAppModule] = useState<'now' | 'todos' | 'general' | 'study' | 'fde'>('now');
   const [viewingNowHub, setViewingNowHub] = useState<boolean>(true);
   const [viewingChangelog, setViewingChangelog] = useState<boolean>(false);
-  const [appVersion, setAppVersion] = useState<string>('v1.0.0');
+  const [appVersion, setAppVersion] = useState<string>('v1.1.0');
   const [fdeSubTab, setFdeSubTab] = useState<string>('people');
   const [todayHub, setTodayHub] = useState<TodayHubPayload | null>(null);
   const [activeTasks, setActiveTasks] = useState<BackgroundTaskItem[]>([]);
@@ -3150,6 +3150,28 @@ const DayTraceStudio: React.FC = () => {
                 });
                 setExportState({ open: true, path: res.path, md: res.markdown });
               }}
+              onExportSubjectPdf={async (subj) => {
+                try {
+                  pushToast(`正在排版《${subj}》全套讲义无缝长 PDF，请稍候…`);
+                  const resp = await fetch(`/api/study/export-pdf?subject=${encodeURIComponent(subj)}`);
+                  if (!resp.ok) {
+                    const errJson = await resp.json().catch(() => ({}));
+                    throw new Error(errJson.detail || `HTTP ${resp.status}`);
+                  }
+                  const blob = await resp.blob();
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${subj}_全套讲义长PDF.pdf`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                  pushToast(`已导出《${subj}》全套讲义长 PDF`);
+                } catch (err: any) {
+                  pushToast(`导出长 PDF 失败：${err.message || err}`);
+                }
+              }}
               onExportLessonPlanMd={async (planId) => {
                 const res = await apiFetch<{ path: string; markdown: string }>(
                   '/api/study/lesson-plans/export-markdown',
@@ -3160,6 +3182,30 @@ const DayTraceStudio: React.FC = () => {
                   }
                 );
                 setExportState({ open: true, path: res.path, md: res.markdown });
+              }}
+              onExportLessonPlanPdf={async (planId, includeAnswers = true) => {
+                try {
+                  pushToast('正在生成矢量长 PDF 教案…');
+                  const resp = await fetch(
+                    `/api/study/lesson-plans/${encodeURIComponent(planId)}/export-pdf?include_answers=${includeAnswers ? 1 : 0}`
+                  );
+                  if (!resp.ok) {
+                    const errJson = await resp.json().catch(() => ({}));
+                    throw new Error(errJson.detail || `HTTP ${resp.status}`);
+                  }
+                  const blob = await resp.blob();
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${planId}_${includeAnswers ? '精讲版' : '空白题卷'}.pdf`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                  pushToast(includeAnswers ? '已导出教案长 PDF' : '已导出空白自测题卷长 PDF');
+                } catch (err: any) {
+                  pushToast(`导出教案长 PDF 失败：${err.message || err}`);
+                }
               }}
               onSaveSubjectResources={async (subjName, folderPaths, notes) => {
                 const res = await apiFetch<{ study_hub: StudyHubOverview }>('/api/study/resources', {
@@ -3173,6 +3219,30 @@ const DayTraceStudio: React.FC = () => {
                 });
                 setStudyHub(res.study_hub);
                 pushToast(`已更新《${subjName}》外部资料索引`);
+              }}
+              onRescanSubjectResources={async (subjName) => {
+                try {
+                  const res = await apiFetch<{
+                    study_hub: StudyHubOverview;
+                    stats: { doc_count: number; board_count: number; added_count: number; removed_count: number };
+                  }>('/api/study/resources/rescan', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ subject_name: subjName }),
+                  });
+                  setStudyHub(res.study_hub);
+                  const delta =
+                    res.stats.added_count > 0
+                      ? `（新识别 +${res.stats.added_count} 份）`
+                      : res.stats.removed_count > 0
+                      ? `（移除 ${res.stats.removed_count} 份）`
+                      : '（已是最新）';
+                  pushToast(
+                    `已刷新《${subjName}》资料库：${res.stats.doc_count} 份课件讲义 + ${res.stats.board_count} 张板书${delta}`
+                  );
+                } catch (err: any) {
+                  pushToast(`刷新资料目录失败：${err.message || err}`);
+                }
               }}
               onOpenImportStudy={(presetSubj, presetTpl) => {
                 setImportDefaultTrack('both');
@@ -3348,6 +3418,36 @@ const DayTraceStudio: React.FC = () => {
               setActiveSession(res.session);
               pushUndoToken('已移除课堂板书配图', res.undo_token);
             }}
+            onEnrollLecturer={async (lecturerName) => {
+              if (demoMode || activeSession.id.startsWith('demo_sess_')) {
+                pushToast(`已建档/强化讲师声纹：${lecturerName}（演示预览）`);
+                return;
+              }
+              const res = await apiFetch<{
+                result: {
+                  speaker_name: string;
+                  enrolled_positive_samples: number;
+                  enrolled_negative_samples: number;
+                  propagated_sessions: number;
+                };
+                speakers: Speaker[];
+                session: SessionDetail;
+                sessions: SessionSummary[];
+              }>(`/api/sessions/${encodeURIComponent(activeSession.id)}/enroll-lecturer`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  lecturer_name: lecturerName,
+                  subject_name: activeSession.subject_name || '',
+                }),
+              });
+              setSpeakers(res.speakers);
+              setActiveSession(res.session);
+              setSessions(res.sessions);
+              pushToast(
+                `已建档/强化讲师声纹：${res.result.speaker_name}（提取 ${res.result.enrolled_positive_samples} 组纯净声纹 + ${res.result.enrolled_negative_samples || 0} 组抗串音负样本，同步 ${res.result.propagated_sessions} 讲）`
+              );
+            }}
             onUpdateSubject={async (newSubj) => {
               if (demoMode || activeSession.id.startsWith('demo_sess_')) {
                 setActiveSession((prev) => (prev ? { ...prev, subject_name: newSubj } : prev));
@@ -3379,6 +3479,28 @@ const DayTraceStudio: React.FC = () => {
                 body: JSON.stringify({ session_id: activeSession.id }),
               });
               setExportState({ open: true, path: res.path, md: res.markdown });
+            }}
+            onExportStudyPdf={async () => {
+              try {
+                pushToast('正在生成本讲矢量无缝长 PDF…');
+                const resp = await fetch(`/api/sessions/${encodeURIComponent(activeSession.id)}/export-study-pdf`);
+                if (!resp.ok) {
+                  const errJson = await resp.json().catch(() => ({}));
+                  throw new Error(errJson.detail || `HTTP ${resp.status}`);
+                }
+                const blob = await resp.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${activeSession.record_date}_${activeSession.subject_name || '课程讲义'}_${activeSession.title.slice(0, 24)}.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+                pushToast('已导出本讲无缝长 PDF（保存副本于 data/exports）');
+              } catch (err: any) {
+                pushToast(`导出长 PDF 失败：${err.message || err}`);
+              }
             }}
             onMergeSiblingSession={async (secondaryId) => {
               const res = await apiFetch<{

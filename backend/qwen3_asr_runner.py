@@ -56,10 +56,15 @@ def read_wav_float32(wav_path: str) -> np.ndarray:
 
 
 def clean_repetitions(text: str) -> str:
-    """Guard against rare autoregressive n-gram repetition on pure noise."""
-    if not text or len(text) < 16:
-        return (text or "").strip()
-    cleaned = re.sub(r"(.{2,12}?)\1{3,}", r"\1\1", text)
+    """Guard against rare autoregressive n-gram repetition or ambient counting hallucination on pure noise."""
+    if not text:
+        return ""
+    stripped = text.strip()
+    if re.match(r"^[\s，,。、.0-9]*一[\s，,。、]*二[\s，,。、]*三[\s，,。、]*四[\s，,。、]*五[\s，,。、]*六[\s，,。、七八九十0-9]*$", stripped):
+        return ""
+    if len(stripped) < 16:
+        return stripped
+    cleaned = re.sub(r"(.{2,12}?)\1{3,}", r"\1\1", stripped)
     return cleaned.strip()
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Command-line entrypoint for DayTrace (device scan, batch ingestion, speaker enrollment, web server)."""
+"""Command-line entrypoint for DayTrace (web server, desktop window, model setup, PDF export, batch ingest)."""
 
 from __future__ import annotations
 
@@ -112,6 +112,99 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export_pdf(args: argparse.Namespace) -> int:
+    from backend.app import DATA_DIR
+    from backend.pdf_exporter import (
+        export_lesson_plan_long_pdf,
+        export_session_study_long_pdf,
+        export_subject_compiled_long_pdf,
+    )
+
+    if args.session.strip():
+        meta = export_session_study_long_pdf(
+            DB, DATA_DIR, session_id=args.session.strip(), include_boards=not args.no_boards
+        )
+    elif args.plan.strip():
+        meta = export_lesson_plan_long_pdf(
+            DB, DATA_DIR, plan_id=args.plan.strip(), include_answers=not args.blank_sheet
+        )
+    else:
+        meta = export_subject_compiled_long_pdf(
+            DB, DATA_DIR, subject_name=args.subject.strip(), include_boards=not args.no_boards
+        )
+    print(json.dumps(meta, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_desktop_app(args: argparse.Namespace) -> int:
+    import socket
+    import subprocess
+    import threading
+    import time
+    import webbrowser
+    import uvicorn
+    from backend.pdf_exporter import _locate_browser_executable
+
+    host = "127.0.0.1"
+    port = int(args.port or CFG.get("port", 8320))
+    url = f"http://{host}:{port}/"
+
+    def _is_port_open() -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.3)
+            return s.connect_ex((host, port)) == 0
+
+    already_running = _is_port_open()
+    if not already_running:
+        srv_thread = threading.Thread(
+            target=lambda: uvicorn.run("backend.app:app", host=host, port=port, log_level="warning"),
+            daemon=True,
+        )
+        srv_thread.start()
+        for _ in range(50):
+            if _is_port_open():
+                break
+            time.sleep(0.15)
+
+    browser_bin = _locate_browser_executable()
+    if browser_bin:
+        print(f"已唤起 DayTrace 独立桌面窗口: {url}")
+        proc = subprocess.Popen([browser_bin, f"--app={url}", "--window-size=1360,880"])
+        if not already_running:
+            try:
+                proc.wait()
+            except KeyboardInterrupt:
+                pass
+    else:
+        webbrowser.open(url)
+        if not already_running:
+            print(f"DayTrace 运行中 ({url})，按 Ctrl+C 退出...")
+            try:
+                while True:
+                    time.sleep(1.0)
+            except KeyboardInterrupt:
+                pass
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from scripts.setup_models import run_doctor
+
+    return run_doctor(args.models_root)
+
+
+def cmd_setup_models(args: argparse.Namespace) -> int:
+    from scripts.setup_models import run_download
+
+    return run_download(
+        tier=args.tier,
+        hub=args.hub,
+        models_root_arg=args.models_root,
+        write_config=True,
+        dry_run=args.dry_run,
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="DayTrace CLI")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -120,6 +213,21 @@ def main() -> int:
     p_serve.add_argument("--host", default="")
     p_serve.add_argument("--port", type=int, default=0)
     p_serve.set_defaults(func=cmd_serve)
+
+    p_app = sub.add_parser("app", help="启动本地后端并打开独立无地址栏原生桌面窗口")
+    p_app.add_argument("--port", type=int, default=0)
+    p_app.set_defaults(func=cmd_desktop_app)
+
+    p_doc = sub.add_parser("doctor", help="运行环境、显卡与标准声学模型自检")
+    p_doc.add_argument("--models-root", default="")
+    p_doc.set_defaults(func=cmd_doctor)
+
+    p_dl = sub.add_parser("setup-models", help="按硬件档位一键断点续传下载标准声学与声纹模型")
+    p_dl.add_argument("--tier", choices=["web_only", "fast", "flagship"], default="flagship")
+    p_dl.add_argument("--hub", choices=["modelscope", "huggingface"], default="modelscope")
+    p_dl.add_argument("--models-root", default="")
+    p_dl.add_argument("--dry-run", action="store_true")
+    p_dl.set_defaults(func=cmd_setup_models)
 
     p_scan = sub.add_parser("scan-devices", help="扫描外接影石 Mic Pro / 录音设备")
     p_scan.set_defaults(func=cmd_scan)
@@ -156,6 +264,14 @@ def main() -> int:
             or 0
         )
     )
+
+    p_pdf = sub.add_parser("export-pdf", help="导出单讲讲义、教案或整科无缝单页矢量长 PDF")
+    p_pdf.add_argument("--session", default="", help="按录音批次 ID 导出单讲讲义长 PDF")
+    p_pdf.add_argument("--plan", default="", help="按教案 ID 导出复习/预习教案长 PDF")
+    p_pdf.add_argument("--subject", default="", help="按科目名称导出全科合集长 PDF")
+    p_pdf.add_argument("--blank-sheet", action="store_true", help="导出教案时隐去解析生成空白题卷")
+    p_pdf.add_argument("--no-boards", action="store_true", help="不包含课堂黑板实拍缩略图")
+    p_pdf.set_defaults(func=cmd_export_pdf)
 
     args = ap.parse_args()
     return args.func(args)
