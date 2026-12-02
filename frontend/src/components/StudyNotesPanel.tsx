@@ -43,19 +43,44 @@ export const KatexBlock: React.FC<{ latex: string; displayMode?: boolean }> = ({
   }
 };
 
+const renderInlineMathSegment = (segment: string, keyPrefix: string) => {
+  const parts = segment.split(/(\$[^$\n]+\$|\\\([\s\S]*?\\\)|`[^`\n]+`)/g);
+  return parts.map((part, i) => {
+    const k = `${keyPrefix}-${i}`;
+    if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
+      return <KatexBlock key={k} latex={part.slice(1, -1)} displayMode={false} />;
+    }
+    if (part.startsWith('\\(') && part.endsWith('\\)') && part.length > 4) {
+      return <KatexBlock key={k} latex={part.slice(2, -2)} displayMode={false} />;
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={k}
+          className="rounded bg-[var(--surface-raised)] border border-[var(--line)] px-1 py-0.5 font-mono-tabular text-[0.9em] text-[var(--ink-primary)]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={k}>{part}</React.Fragment>;
+  });
+};
+
 export const InlineMathText: React.FC<{ text: string }> = ({ text }) => {
   if (!text) return null;
-  const parts = text.split(/(\$[^$\n]+\$|\\\([\s\S]*?\\\))/g);
+  const boldBlocks = text.split(/(\*\*[^*\n]+?\*\*)/g);
   return (
     <>
-      {parts.map((part, i) => {
-        if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
-          return <KatexBlock key={i} latex={part.slice(1, -1)} displayMode={false} />;
+      {boldBlocks.map((blk, bIdx) => {
+        if (blk.startsWith('**') && blk.endsWith('**') && blk.length > 4) {
+          return (
+            <strong key={bIdx} className="font-semibold text-[var(--ink-primary)]">
+              {renderInlineMathSegment(blk.slice(2, -2), `b${bIdx}`)}
+            </strong>
+          );
         }
-        if (part.startsWith('\\(') && part.endsWith('\\)') && part.length > 4) {
-          return <KatexBlock key={i} latex={part.slice(2, -2)} displayMode={false} />;
-        }
-        return <React.Fragment key={i}>{part}</React.Fragment>;
+        return <React.Fragment key={bIdx}>{renderInlineMathSegment(blk, `t${bIdx}`)}</React.Fragment>;
       })}
     </>
   );
