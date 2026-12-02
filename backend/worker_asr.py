@@ -77,25 +77,53 @@ def decode_to_16k_wav(src: str, dst_wav: str, ffmpeg_bin: str) -> None:
         raise RuntimeError(f"FFmpeg 解码失败: {src}\n{r.stderr[:400]}")
 
 
-def condition_farfield_wav(src_wav: str, dst_wav: str, rms_db: float, ffmpeg_bin: str, mode: str = "standard") -> str:
+def condition_farfield_wav(
+    src_input: str,
+    dst_wav: str,
+    rms_db: float,
+    ffmpeg_bin: str,
+    mode: str = "standard",
+    gain_boost_db: float = 0.0,
+) -> str:
     """
-    Stage 1 Acoustic Conditioning for far-field / back-row classroom or meeting audio:
-    - Standard moderate recordings: gentle 85Hz rumble highpass + clean linear gain (+2.5dB to +6.5dB).
-    - Ultra-quiet far-field / classroom back-row recordings (rms_db < -30.5dB or mode=='classroom'):
-      speech band-pass (88Hz..7600Hz) + slow-window Gaussian dynamic leveler (dynaudnorm) so quiet distant
-      lecturer speech (-42dB) is lifted cleanly by up to +14dB without clipping louder nearby student chatter.
+    Stage 1 Acoustic Conditioning directly from original source precision (preserving 32-bit float pcm_f32le headroom!):
+    - Explicit manual pre-gain (`gain_boost_db > 0`): applies user/agent pre-gain + speech dynaudnorm + brickwall limiter.
+    - Ultra-quiet 32-bit float / far-field recordings (`rms_db < -34.0dB`, e.g. -45dB back-row Mic Pro):
+      applies +6..+18dB float pre-gain BEFORE quantization + 88..7800Hz speech band-pass + dynaudnorm (up to +22dB)
+      + alimiter=0.89 so -45dB distant lecturer speech reaches a crisp -18.5dB without clipping nearby transients.
+    - Moderate classroom / far-field (`mode == 'classroom'` or `rms_db < -28.0dB`):
+      88..7800Hz band-pass + dynaudnorm (up to +18dB) + alimiter=0.91.
+    - Standard slightly quiet (`rms_db < -22.5dB`): gentle 85Hz high-pass + linear gain + limiter.
     """
-    if mode == "classroom" or rms_db < -30.5:
-        af = "highpass=f=88,lowpass=f=7600,dynaudnorm=f=300:g=21:p=0.88:m=14.0:s=12.0"
+    if gain_boost_db > 0.1:
+        pre_db = round(min(max(float(gain_boost_db), 1.0), 30.0), 1)
+        af = (
+            f"pan=mono|c0=c0,highpass=f=88,lowpass=f=7800,volume={pre_db}dB,"
+            "dynaudnorm=f=250:g=25:p=0.90:m=22.0:s=12.0,alimiter=limit=0.89"
+        )
+    elif rms_db < -34.0:
+        pre_db = round(min(max(-31.0 - rms_db, 6.0), 18.0), 1)
+        af = (
+            f"pan=mono|c0=c0,highpass=f=88,lowpass=f=7800,volume={pre_db}dB,"
+            "dynaudnorm=f=250:g=25:p=0.90:m=22.0:s=12.0,alimiter=limit=0.89"
+        )
+    elif mode == "classroom" or rms_db < -28.0:
+        af = (
+            "pan=mono|c0=c0,highpass=f=88,lowpass=f=7800,"
+            "dynaudnorm=f=280:g=23:p=0.90:m=18.0:s=12.0,alimiter=limit=0.91"
+        )
     else:
-        gain_db = round(min(max(-21.5 - rms_db, 2.5), 6.5), 1)
-        af = f"highpass=f=85,volume={gain_db}dB"
+        gain_db = round(min(max(-20.5 - rms_db, 2.5), 8.5), 1)
+        af = f"pan=mono|c0=c0,highpass=f=85,volume={gain_db}dB,alimiter=limit=0.93"
+
     cmd = [
         ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
-        "-i", src_wav, "-af", af, "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le", dst_wav,
+        "-err_detect", "ignore_err", "-fflags", "+discardcorrupt",
+        "-i", src_input, "-vn", "-map", "0:a:0",
+        "-af", af, "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le", dst_wav,
     ]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    return dst_wav if (r.returncode == 0 and os.path.isfile(dst_wav)) else src_wav
+    return dst_wav if (r.returncode == 0 and os.path.isfile(dst_wav)) else src_input
 
 
 def build_semantic_windows_with_subvad(
@@ -259,14 +287,14 @@ def align_sentences_to_vad_subintervals(
 
 
 def encode_full_opus_track(wav_paths: List[str], dst_ogg: Path, ffmpeg_bin: str) -> bool:
-    """Encode a single continuous 24kbps Opus track for instant full-session scrubbing (10MB per 80min)."""
+    """Encode a single continuous 32kbps Opus track for crisp full-session playback & scrubbing (~14MB per hour)."""
     if not wav_paths:
         return False
     dst_ogg.parent.mkdir(parents=True, exist_ok=True)
     if len(wav_paths) == 1:
         cmd = [
             ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
-            "-i", wav_paths[0], "-c:a", "libopus", "-b:a", "24k", "-vbr", "on", str(dst_ogg),
+            "-i", wav_paths[0], "-c:a", "libopus", "-b:a", "32k", "-vbr", "on", str(dst_ogg),
         ]
         r = subprocess.run(cmd, capture_output=True)
         return r.returncode == 0 and dst_ogg.is_file()
@@ -280,7 +308,7 @@ def encode_full_opus_track(wav_paths: List[str], dst_ogg: Path, ffmpeg_bin: str)
         cmd = [
             ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
             "-f", "concat", "-safe", "0", "-i", str(concat_txt),
-            "-c:a", "libopus", "-b:a", "24k", "-vbr", "on", str(dst_ogg),
+            "-c:a", "libopus", "-b:a", "32k", "-vbr", "on", str(dst_ogg),
         ]
         r = subprocess.run(cmd, capture_output=True)
         return r.returncode == 0 and dst_ogg.is_file()
@@ -1074,12 +1102,13 @@ def main() -> int:
 
     sep_holder: Dict[str, Any] = {}
     all_segments: List[Dict[str, Any]] = []
-    decoded_wavs: List[str] = []
+    playback_wavs: List[str] = []
     discovered_contexts: List[str] = []
     global_offset_ms = 0
     total_speech_ms = 0
     seg_counter = 0
     full_audio_ogg = clips_dir.parent / "audio_full.ogg"
+    gain_boost_db = float(job.get("gain_boost_db") or 0.0)
 
     with tempfile.TemporaryDirectory(prefix="daytrace_wav_") as tmpdir:
         # Pre-stage all files & VAD windows first when using 1.7B/Nano Audio-LLMs so VRAM stays 100% clean
@@ -1088,21 +1117,41 @@ def main() -> int:
             src_path = f_meta["staged_path"]
             wav_16k = os.path.join(tmpdir, f"f_{f_idx:03d}.wav")
             decode_to_16k_wav(src_path, wav_16k, ffmpeg_bin)
-            decoded_wavs.append(wav_16k)
             samples = read_wav_float32(wav_16k)
             file_rms_db = calc_rms_db(samples)
 
             asr_wav = wav_16k
-            if asr_engine in ("qwen3_asr", "glm_asr") or file_rms_db < -22.5 or mode == "classroom":
+            cond_samples = samples
+            if (
+                gain_boost_db > 0.1
+                or asr_engine in ("qwen3_asr", "glm_asr")
+                or file_rms_db < -22.5
+                or mode == "classroom"
+            ):
                 cond_wav = os.path.join(tmpdir, f"f_{f_idx:03d}_cond.wav")
-                asr_wav = condition_farfield_wav(wav_16k, cond_wav, file_rms_db, ffmpeg_bin, mode=mode)
+                cand_wav = condition_farfield_wav(
+                    src_path,
+                    cond_wav,
+                    file_rms_db,
+                    ffmpeg_bin,
+                    mode=mode,
+                    gain_boost_db=gain_boost_db,
+                )
+                if os.path.isfile(cand_wav) and cand_wav == cond_wav:
+                    asr_wav = cond_wav
+                    cond_samples = read_wav_float32(asr_wav)
+
+            use_boosted_playback = (
+                asr_wav != wav_16k and (gain_boost_db > 0.1 or file_rms_db < -26.5 or mode == "classroom")
+            )
+            playback_wavs.append(asr_wav if use_boosted_playback else wav_16k)
+            boosted_rms_db = calc_rms_db(cond_samples) if asr_wav != wav_16k else file_rms_db
 
             windows: List[Dict[str, Any]] = []
             if asr_engine in ("qwen3_asr", "glm_asr") and m_vad_only is not None:
                 v_res = m_vad_only.generate(input=asr_wav, disable_pbar=True)
                 v0 = v_res[0] if isinstance(v_res, list) else v_res
                 vad_intervals = v0.get("value") or []
-                cond_samples = read_wav_float32(asr_wav) if asr_wav != wav_16k else samples
                 win_max = 15000 if mode == "classroom" else 9500
                 pause_mrg = 1450 if mode == "classroom" else 340
                 windows = build_semantic_windows_with_subvad(
@@ -1115,7 +1164,7 @@ def main() -> int:
                     classroom_mode=(mode == "classroom"),
                 )
                 log(
-                    f"[Worker] 语义窗口切分 {f_meta['name']} (原始响度 {file_rms_db} dB): "
+                    f"[Worker] 语义窗口切分 {f_meta['name']} (原始响度 {file_rms_db} dB -> 增益后 {boosted_rms_db} dB): "
                     f"{len(windows)} 个有效人声窗口"
                 )
 
@@ -1124,7 +1173,9 @@ def main() -> int:
                 "wav_16k": wav_16k,
                 "asr_wav": asr_wav,
                 "samples": samples,
+                "play_samples": cond_samples if use_boosted_playback else samples,
                 "file_rms_db": file_rms_db,
+                "boosted_rms_db": boosted_rms_db,
                 "windows": windows,
             })
 
@@ -1143,6 +1194,8 @@ def main() -> int:
             wav_16k = pf["wav_16k"]
             asr_wav = pf["asr_wav"]
             samples = pf["samples"]
+            play_samples = pf["play_samples"]
+            emb_source_samples = play_samples if pf["file_rms_db"] < -32.0 else samples
 
             if asr_engine == "qwen3_asr" and job.get("qwen3_asr_python") and os.path.isfile(job["qwen3_asr_python"]):
                 aligner_dir = job.get("qwen3_aligner_model_dir") or ""
@@ -1247,8 +1300,11 @@ def main() -> int:
                 st_ms = max(int(s["start_ms"]), 0)
                 en_ms = min(max(int(s["end_ms"]), st_ms + 300), int(samples.size / 16))
                 chunk = samples[st_ms * 16: en_ms * 16]
+                play_chunk = play_samples[st_ms * 16: min(en_ms * 16, play_samples.size)]
                 if chunk.size < 1600:
                     continue
+                if play_chunk.size < 1600:
+                    play_chunk = chunk
 
                 text_val = apply_fuzzy_hotwords(s["text"], hotword_rule_lines)
                 for wrong_t, right_t in term_fixes.items():
@@ -1302,14 +1358,15 @@ def main() -> int:
                     seg_counter += 1
                     clip_name = f"seg_{seg_counter:04d}.ogg"
                     if export_individual_clips:
-                        export_opus_clip(chunk, clips_dir / clip_name, ffmpeg_bin)
+                        export_opus_clip(play_chunk, clips_dir / clip_name, ffmpeg_bin)
                     nf_metrics = compute_segment_nearfield_metrics(chunk)
                     rms_val = nf_metrics["rms_db"]
                     # In classroom mode on long lectures, only extract SV embedding on louder near-field candidates or >=1.2s clips
                     if mode == "classroom" and rms_val < -26.0 and len(sents) > 80:
                         emb = []
                     else:
-                        emb = extract_campplus_embedding(m_sv, chunk)
+                        emb_chunk = emb_source_samples[st_ms * 16: min(en_ms * 16, emb_source_samples.size)]
+                        emb = extract_campplus_embedding(m_sv, emb_chunk if emb_chunk.size >= 1600 else play_chunk)
                     all_segments.append({
                         "seq_idx": seg_counter,
                         "start_ms": global_offset_ms + st_ms,
@@ -1331,7 +1388,7 @@ def main() -> int:
 
             global_offset_ms += file_dur_ms
 
-        has_full_ogg = encode_full_opus_track(decoded_wavs, full_audio_ogg, ffmpeg_bin)
+        has_full_ogg = encode_full_opus_track(playback_wavs, full_audio_ogg, ffmpeg_bin)
 
     out_payload = {
         "sv_model": sv_tag,

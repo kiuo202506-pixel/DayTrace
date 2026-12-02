@@ -166,6 +166,7 @@ class AgentIngestRequest(BaseModel):
     subject_name: str = ""
     subject_template: str = ""
     skip_llm: bool = True
+    gain_boost_db: float = Field(default=0.0, description="可选前置提分贝数值 dB（0 表示按原始响度自适应智能增益）")
 
 
 class AgentMergeSessionsRequest(BaseModel):
@@ -1536,6 +1537,7 @@ def create_agent_router(
             subject_template=req.subject_template,
             delete_device_originals=False,
             skip_llm=req.skip_llm,
+            gain_boost_db=req.gain_boost_db,
         )
         return {
             "ok": True,

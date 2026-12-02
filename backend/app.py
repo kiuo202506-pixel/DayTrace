@@ -598,6 +598,7 @@ def ingest_audio_files_pipeline(
     subject_template: str = "",
     delete_device_originals: bool = False,
     skip_llm: bool = True,
+    gain_boost_db: float = 0.0,
     progress_cb: Optional[Any] = None,
 ) -> Dict[str, Any]:
     if not source_files:
@@ -649,7 +650,7 @@ def ingest_audio_files_pipeline(
     pre_matched_course = match_course_from_schedule(
         rec_date_pre, wall_start_pre, wall_end_pre, CFG.get("context_plugins") or {}
     )
-    seed_hotwords = " ".join(dict.fromkeys(term_map.values())) if mode == "classroom" else hotwords
+    seed_hotwords = "" if mode == "classroom" else hotwords
     seed_parts = [p for p in [title.strip(), pre_matched_course, seed_hotwords] if p]
 
     worker_job = {
@@ -674,6 +675,7 @@ def ingest_audio_files_pipeline(
         "term_fixes": term_map,
         "hotword_rules": combined_hw_rules,
         "enrolled_profiles": DB.get_speaker_profiles_with_vectors(sv_model="eres2netv2"),
+        "gain_boost_db": float(gain_boost_db or 0.0),
         "files": staged,
     }
     if progress_cb:

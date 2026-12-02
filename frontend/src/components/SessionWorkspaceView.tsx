@@ -332,15 +332,60 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
   const [moreOpen, setMoreOpen] = useState(false);
   const [titleDraft, setTitleDraft] = useState(session.title);
 
-  // Continuous Full-Session Audio Player State
+  // Continuous Full-Session Audio Player State + Web Audio Preamp Gain Booster
+  const GAIN_PCTS = [100, 150, 200, 300] as const;
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const webAudioRef = useRef<{
+    ctx: AudioContext;
+    gain: GainNode;
+    el: HTMLAudioElement;
+  } | null>(null);
   const pendingSeekSecRef = useRef<{ sec: number; autoPlay: boolean } | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [durationMs, setDurationMs] = useState(session.duration_ms || 1000);
   const [speedIdx, setSpeedIdx] = useState(0);
+  const [gainIdx, setGainIdx] = useState(0);
   const [muted, setMuted] = useState(false);
   const lastScrolledSegRef = useRef<number | null>(null);
+
+  const ensureAudioGainGraph = (pct: number) => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (pct <= 100 && !webAudioRef.current) return;
+    try {
+      if (!webAudioRef.current) {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx: AudioContext = new AudioCtx();
+        const src = ctx.createMediaElementSource(a);
+        const gain = ctx.createGain();
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -3;
+        limiter.knee.value = 6;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.003;
+        limiter.release.value = 0.15;
+        src.connect(gain);
+        gain.connect(limiter);
+        limiter.connect(ctx.destination);
+        webAudioRef.current = { ctx, gain, el: a };
+      }
+      webAudioRef.current.gain.gain.value = pct / 100;
+      if (webAudioRef.current.ctx.state === 'suspended') {
+        webAudioRef.current.ctx.resume().catch(() => {});
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    return () => {
+      if (webAudioRef.current) {
+        webAudioRef.current.ctx.close().catch(() => {});
+        webAudioRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setTitleDraft(session.title);
@@ -405,6 +450,9 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
     const onEnded = () => setIsPlaying(false);
     const onPlay = () => {
       setIsPlaying(true);
+      if (webAudioRef.current && webAudioRef.current.ctx.state === 'suspended') {
+        webAudioRef.current.ctx.resume().catch(() => {});
+      }
       notifyExclusiveAudioPlay('workspace');
     };
     const onPause = () => setIsPlaying(false);
@@ -2021,9 +2069,28 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
                   if (audioRef.current) audioRef.current.playbackRate = SPEEDS[nxt];
                 }}
                 title="切换倍速"
-                className="h-7 px-2 rounded-md text-[12px] font-mono-tabular text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer shrink-0"
+                aria-label={`播放倍速 ${SPEEDS[speedIdx]}×`}
+                className="min-h-6 px-2 py-1 rounded-md text-[12px] font-mono-tabular text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] transition-colors cursor-pointer shrink-0"
               >
                 {SPEEDS[speedIdx]}×
+              </button>
+              <button
+                type="button"
+                aria-pressed={GAIN_PCTS[gainIdx] > 100}
+                aria-label={`音量增强 ${GAIN_PCTS[gainIdx]}%`}
+                title="切换回放音量增益（100%–300% 防破音放大）"
+                onClick={() => {
+                  const nxt = (gainIdx + 1) % GAIN_PCTS.length;
+                  setGainIdx(nxt);
+                  ensureAudioGainGraph(GAIN_PCTS[nxt]);
+                }}
+                className={`min-h-6 px-2 py-1 rounded-md text-[12px] font-mono-tabular transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
+                  GAIN_PCTS[gainIdx] > 100
+                    ? 'bg-[var(--accent-tint)] text-[var(--accent-ink)] font-semibold'
+                    : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                {GAIN_PCTS[gainIdx]}%
               </button>
               <button
                 type="button"
@@ -2036,7 +2103,7 @@ export const SessionWorkspaceView: React.FC<SessionWorkspaceViewProps> = ({
                 aria-label={muted ? '取消静音' : '静音'}
                 className="btn-icon -ml-1"
               >
-                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                {muted ? <VolumeX className="w-4 h-4" aria-hidden="true" /> : <Volume2 className="w-4 h-4" aria-hidden="true" />}
               </button>
             </div>
           </>
